@@ -296,4 +296,4 @@ Then use `--phlo: rings`. Ready to use inside it: `pal(x)`, `noise(p, t)`, `fbm(
 - Text used as a shape is redrawn on a canvas, which ignores custom variable-font axes. Weight and width are fine.
 - Large, fast changes in brightness can trigger seizures in some people. The built-in effects avoid full flashes. Keep it that way with high heat and speed.
 
-MIT licence.
+Licensed under the Apache License, Version 2.0. See `LICENSE`.

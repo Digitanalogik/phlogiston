@@ -1,6 +1,7 @@
 /*!
  * Phlogiston 1.3.1
- * Fire, plasma, water, smoke and gold that live inside HTML elements. No dependencies. MIT licence.
+ * Fire, plasma, water, smoke and gold that live inside HTML elements. No dependencies.
+ * Licensed under the Apache License, Version 2.0. See LICENSE.
  *
  *   <script src="phlogiston.js" defer></script>
  *
