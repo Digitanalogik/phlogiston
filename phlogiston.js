@@ -1156,7 +1156,7 @@ vec3 rimOf(vec2 p){                                // letters and boxes catch th
 vec3 haze(vec2 p){                                 // the glow of many small flames inside a word
   float w = soft(p).r; if (w < .01) return vec3(0.); vec3 c = vec3(0.);
   float best = -9.; for (int i = 0; i < 8; i++) if (uWords[i].z > 0.){ vec2 a = p - uWords[i].xy, b = uWords[i].zw - a; float d = min(min(a.x, b.x), min(a.y, b.y)); if (d > best){ best = d; c = uWordInk[i]; } }
-  return c*w*w*(.10 + .09*noise(p/9. + uSeed, uT*3.))*smoothstep(.45, 1., uFill)*uHeat;
+  return c*w*w*(.10 + .09*noise(p/9. + uSeed, uT*3.))*smoothstep(.45, 1., uFill)*min(uHeat, 1.);
 }
 `;
   EFFECTS.fireworks = {
@@ -1177,7 +1177,7 @@ vec4 phlo(vec2 p, float life){
     c += pal(.42)*.010*smoothstep(.45, .9, w + v*.4)*(1. - far*.6); c += (pal(.80)*.05 + c*1.4)*exp(-dive/1.4);
   } else c = air(p, 0.);
   if (uHasMask > .5) c += haze(p) + rimOf(p);
-  c *= .15 + .85*min(uHeat, 1.4); float ga = clamp(max(c.r, max(c.g, c.b))*2.2, 0., 1.), k = max(a, ga);
+  c *= .15 + .85*min(uHeat, 1.); float ga = clamp(max(c.r, max(c.g, c.b))*2.2, 0., 1.), k = max(a, ga);
   return vec4((base*a + c)/max(k, .001), k*open(p)*smoothstep(.0, .3, uBreath));
 }`,
   };
@@ -4217,6 +4217,7 @@ vec2 place(float t){                               // where the spark is, t seco
   if (uKind == 7) return born + aim.xy*(1. - exp(-9.*t)) + vec2(0., -90.*t*t);
   return mid + aim.xy*uShell.w*go + fall;
 }
+float crackle(int i, float x){ float k = floor(x), a = h21(vec2(k, i)), b = h21(vec2(k + 1., i)), u = x - k; a = mix(a, b, u*u*(3. - 2.*u)); return .10 + 2.4*a*a; }      // it glows up and down and does not blink
 bool letter(int i, vec4 w){                        // a place in a letter, rather at its edge than in its middle
   float best = -1.; for (int k = 0; k < 7; k++){ vec2 h = w.xy + w.zw*r2(i, 20 + k); if (textureLod(uMask, h/uSize, 0.).r < .5) continue; float e = 1. - abs(textureLod(uSoft, h/uSize, 0.).r - .62) + .6*r1(i, 40 + k); if (e > best){ best = e; home = h; } } return best > 0.;
 }
@@ -4243,10 +4244,11 @@ void main(){
       t = now - set - cyc*T; L = early ? T*.5 : T; late = L - 1.05 + .55*k1.x; ok = ok && now >= 0.; if (still){ ok = letter(i, uWords[j]) && k1.y < .55; t = 2.; late = L = 1e3; }
       mid = vec2(uPart.x + uPart.y*(part + .5), uWords[j].y + uWords[j].w*(.5 + .25*sin(cyc*2.4 + part*1.7)));
       vec2 d = home - uPtr.xy; float l = length(d), z = max(uPtr.z*.5, 1.); home += d/max(l, 1.)*uPtr.w*z*.35*exp(-l*l/(z*z)); home = mix(mid, home, 1. - pow(1. - gather, 3.));
-      float q = pow(k1.x, 7.), g = step(.985, k1.x); R *= .45 + .34*q + .42*g; I = gather*(.40 + 1.5*q + 1.4*g)*(still ? .72 : .72 + .28*sin(uT*(9. + 9.*k2.y) + k2.x*50.))*smoothstep(L, L - .5, t); halo = .7*g + .35*smoothstep(.5, .1, t); hot = .06 + .55*q + .5*g; tail = t < .7 ? .10 : t > late ? .16 : 0.;
+      float q = pow(k1.x, 7.), g = step(.985, k1.x); R *= .45 + .34*q + .42*g; I = gather*(.40 + 1.5*q + 1.4*g)*(still ? .72 : .74 + .20*sin(uT*(3.5 + 6.*k2.y) + k2.x*50.))*smoothstep(L, L - .5, t); halo = .7*g*(still ? 1. : smoothstep(.1, .6, t)); hot = mix(.02, .06 + .55*q + .5*g, still ? 1. : smoothstep(.12, .6, t)); tail = t < .7 ? .10 : t > late ? .16 : 0.;
     } else {
       float x = uT*(.55 + .5*k2.y) + k2.x; k1 = r2(i + int(mod(floor(x), 512.))*977, 1); t = fract(x)*1.15; ok = ok && !still && k1.y < uMore.z && now > .6; I = .9*(1. - t/1.15)*smoothstep(.7, 1., uFill); tail = .06; glit = 0.;
     }
+    if (uKind == 4){ float q = 1. - pow(1. - clamp(t/.53, 0., 1.), 3.); I *= mix(.02, 1., q*q*q*q); }      // close together they are faint, so a word never opens as a white patch
     if (!ok) I = 0.;
   } else if (uKind == 6){                          // the rocket, and what falls out of its tail
     if (i == 0){ aim = vec3(0., 0., -1.); I = 1.5*smoothstep(1., .86, t/uForm.x); halo = .9; tail = .20; hot = .6; }
@@ -4257,13 +4259,13 @@ void main(){
     if (i % 3 == 0 && t > life*.45){ a += (k3.x - .5)*1.7; born = place(life*.45); aim.xy = vec2(cos(a), sin(a))*far*.45; t -= life*.45; }
     tail = .05; hot = .30; halo = i % 7 == 0 ? .6 : 0.;
   }
-  if (uKind < 4){                                  // a shell flashes white, burns in its colour, and goes out spark by spark
-    float x = t/(L*(.72 + .42*k2.x)); hot = mix(1., .03, smoothstep(0., .20, t)); halo = .55*smoothstep(.30, .02, t) + (i % 7 == 0 ? .25 : 0.);
-    I *= x > 1. ? 0. : mix(uKind == 1 ? 1.1 : 1.9, 1., smoothstep(0., .16, t))*(.25 + .75*smoothstep(0., .07, t))*(1. - smoothstep(.55, 1., x))*mix(1., step(.52, h21(vec2(floor(uT*17. + k1.y*9.), i)))*1.9, smoothstep(.50, .78, x)*uStart.w);      // some crackle at the end
+  if (uKind < 4){                                  // a shell opens softly, burns in its colour, and goes out spark by spark
+    float x = t/(L*(.72 + .42*k2.x)); hot = mix(.60, .03, smoothstep(0., .18, t)); halo = .26*smoothstep(.30, .02, t) + (i % 7 == 0 ? .25 : 0.);
+    I *= x > 1. ? 0. : mix(.10, 1., smoothstep(0., .52, 1. - exp(-K*t)))*(1. - smoothstep(.55, 1., x))*mix(1., crackle(i, uT*6. + k1.y*9.), smoothstep(.50, .78, x)*uStart.w);      // some crackle at the end
   }
   float s = float(gl_VertexID >> 1)/uBits, now = max(t - tail*s, 0.); vec2 A = place(t), B = place(max(t - tail, 0.)), P = s < .001 ? A : place(now), q = place(now + .004) - place(max(now - .004, 0.));
   if (dot(q, q) < 1e-6) q = A - B; float l = length(q), len = length(A - B), r = max(R, .62*uPx); vec2 d = l > 1e-4 ? q/l : vec2(0., 1.);
-  I *= R*R/(r*r)/(1. + .0135*len/r)*smoothstep(0., .3, uBreath)*(.25 + .75*uHeat);
+  I *= R*R/(r*r)/(1. + .0135*len/r)*smoothstep(0., .3, uBreath)*(.25 + .75*min(uHeat, 1.));
   if (uPixel > 1.5){ P = (floor(P/uPx) + .5)*uPx; halo = 0.; r = uPx; I *= 2.; }
   bool dead = I < .004; float W = r*(halo > .01 ? 7.4 : 2.7), side = float(gl_VertexID & 1)*2. - 1., cap = s < .001 ? W : s > .999 ? -W : 0.;
   if (uHasMask > .5) I *= 1. - .85*textureLod(uSoft, clamp(P/uSize, 0., 1.), 0.).g*uCalm;
@@ -4475,10 +4477,13 @@ void main(){
       let x = bl + b.w * (0.1 + 0.8 * r()),
         y = low + (high - low) * (0.46 + 0.44 * r());
       if (W.length) {
-        const top = Math.max(...W.map((w) => w[1] + w[3]));
-        if (high - top > b.h * 0.16)
+        const top = Math.max(...W.map((w) => w[1] + w[3])),
+          u = r();
+        if (high - top > b.h * 0.22)
           y = top + (high - top) * (0.25 + 0.6 * r());
-      }
+        else if (r() < 0.8)
+          x = bl + b.w * (u < 0.5 ? 0.02 + 0.32 * u : 0.66 + 0.32 * u);
+      } // with no room above the words, mostly at either side of them
       return [x, y];
     }
     centre(p, n) {
@@ -4576,7 +4581,9 @@ void main(){
           14 * Math.sin(b.t * 0.31 + 2) +
           (tilt.on && P.touch ? tilt.x * 90 : 0);
         this.wind += this.gust * dt * 0.6;
-        const spread = P.spread * P.heat;
+        const spread =
+          P.spread *
+          (P.heat + Math.max(P.heat - 1, 0) * (fuel.length ? 2.4 : 1.4));
         if (spread > 0.02 && dt) {
           this.wait -= dt * spread;
           if (this.wait <= 0) {
@@ -4613,7 +4620,13 @@ void main(){
                 power,
               });
           };
-        if (hit) go(hit[0], hit[1], 1.1);
+        const inner =
+          hit &&
+          pointer.tap.on.closest?.("a, button, input, select, textarea, label");
+        if (inner && inner !== b.host && b.host.contains(inner)) {
+          const [x, y] = this.sky(b, r);
+          this.launch(b, x, y, { quick: true, power: 1.1 });
+        } else if (hit) go(hit[0], hit[1], 1.1); // a button inside keeps its place clear
         for (const q of b.vit.flares)
           if (!this.seen.has(q)) {
             this.seen.add(q);
@@ -4680,7 +4693,7 @@ void main(){
             s.R * 1.9,
             (b.still
               ? 0.34
-              : Math.min(s.age / 0.08, 1) * Math.exp(-s.age * 2.1)) * s.power,
+              : Math.min(s.age / 0.16, 1) * Math.exp(-s.age * 2.1)) * s.power,
             s.ink,
           ]);
       this.now = this.bursts(b);
@@ -4691,7 +4704,7 @@ void main(){
             x,
             y,
             Math.max(this.words[i][3], this.part[1]) * 0.9,
-            Math.min(s.age / 0.08, 1) * Math.exp(-s.age * 2.3) * 0.8,
+            Math.min(s.age / 0.16, 1) * Math.exp(-s.age * 2.3) * 0.7,
             this.wordInk[i],
           ]);
         }

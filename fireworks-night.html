@@ -107,9 +107,11 @@
         padding: 16px 32px;
         cursor: pointer;
       }
-      button:hover {
-        background: #dfe8ef;
-        color: #05080c;
+      @media (hover: hover) {
+        button:hover {
+          background: #dfe8ef;
+          color: #05080c;
+        }
       }
       button:focus-visible {
         outline: 3px solid #81e0ed;
@@ -124,9 +126,11 @@
         border-color: #b7242a;
         background: #b7242a;
       }
-      .send:hover {
-        background: #d1323a;
-        color: #fff;
+      @media (hover: hover) {
+        .send:hover {
+          background: #d1323a;
+          color: #fff;
+        }
       }
       .ui {
         display: grid;

@@ -518,7 +518,7 @@ Three effects for a winter night, and all of them take the shapes of the page in
 
 ### What the pointer does
 
-- In `fireworks`, the pointer is a sparkler, and a click or a tap launches a rocket to that place. With plenty of bleed above a small element, the rocket rises from the element instead.
+- In `fireworks`, the pointer is a sparkler, and a click or a tap launches a rocket to that place. With plenty of bleed above a small element, the rocket rises from the element instead. Pressing a button or a link inside the element sends one up beside the words, so the button stays readable.
 - In `snow`, the pointer stirs the flakes and sweeps snow off its ledges. A click shakes everything loose, and what falls lands on the drift below.
 - In `frost`, the pointer melts the ice. Water beads and runs, and the glass freezes over again, stems first. A click cracks the ice, and it heals.
 - `flare()` does what a click does, for example `Phlogiston.get(".hero").flare(0.3, 0.2)`. `--phlo-touch: 0` turns the pointer, the clicks and the tilt off.
@@ -526,7 +526,7 @@ Three effects for a winter night, and all of them take the shapes of the page in
 
 ### Settings worth knowing
 
-- `--phlo-heat` is the number of rockets, how hard it snows, or how brightly the light shines through the ice.
+- `--phlo-heat` is the number of rockets (from 1 to 2 it rises quickly, for a finale), how hard it snows, or how brightly the light shines through the ice.
 - `--phlo-fill` is how much snow lies and how far the ice has grown. Lower it, and the snow melts and drips, and the ice draws back.
 - `--phlo-depth` is how deep the snow lies; `0` leaves only the flakes. With `--phlo-finish: mirror`, it is how high the water stands under the fireworks.
 - `--phlo-palette` can name several palettes or colours for `fireworks`, such as `strontium, silver, copper` or `#e60012, #fff`, and every shell takes one. `gala`, the default, mixes eight metals. `zen` is silver, seal red and a cold light.
@@ -709,7 +709,7 @@ The shader source is wrapped with WebGL 2 GLSL ES 3.00 declarations, so do not a
 - In forced-colors mode, the canvas is hidden and system text colours are restored. Keep a sensible `color` and `background` fallback for browsers without WebGL as well.
 - Large, fast changes in brightness can trigger seizures in some people. The built-in effects avoid full flashes, but high heat and speed can still produce rapid changes. Keep brightness changes gentle, honor reduced-motion preferences, and test your particular combination rather than treating the built-ins as a photosensitivity guarantee.
 - A fast star flight can make some people feel unwell. Keep warp speed short, and let people start it themselves.
-- In `fireworks` the sparks are bright and the sky behind them stays dark, but many shells at once still flicker. Keep the show modest, and let people start a finale themselves.
+- In `fireworks`, shells open softly, but many of them together still flicker. Keep the show modest, and let people start a finale themselves.
 - For an interactive reveal, use a native button or link and a visible focus state, as shown in [Smoke and fog](#smoke-and-fog).
 
 ### Performance and fallback
