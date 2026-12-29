@@ -32,6 +32,32 @@
         text-decoration: none;
         font-weight: 600;
       }
+      .nav-github {
+        margin-left: auto;
+      }
+      .demo-footer {
+        padding: 32px 24px 48px;
+        text-align: center;
+        font-size: 14px;
+      }
+      .demo-footer nav {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 6px 10px;
+      }
+      .demo-footer a {
+        color: inherit;
+        font-weight: 700;
+      }
+      .demo-footer a:hover,
+      .demo-footer a:focus-visible {
+        text-decoration: underline;
+      }
+      .demo-footer .crumb-current {
+        opacity: 0.7;
+      }
 
       /* 2. A hero with a slow, hypnotic plasma */
       .hero {
@@ -82,12 +108,33 @@
     <nav id="navbar">
       <a class="phlo-break" href="index.html">Gallery</a
       ><a class="phlo-break" href="#">Work</a
-      ><a class="phlo-break" href="#">Contact</a>
+      ><a class="phlo-break" href="#">Contact</a
+      ><a
+        class="phlo-break nav-github"
+        href="https://github.com/Digitanalogik/phlogiston"
+        target="_blank"
+        rel="noopener noreferrer"
+        >GitHub ↗</a
+      >
     </nav>
     <header class="hero"><h1 class="phlo-etch">HELLO</h1></header>
     <main>
       <p>Everything down here stays perfectly still.</p>
       <button class="button"><span class="phlo-break">Light it</span></button>
     </main>
+    <footer class="demo-footer">
+      <nav aria-label="Breadcrumb">
+        <a href="index.html">← All effects</a>
+        <span aria-hidden="true">/</span>
+        <span class="crumb-current" aria-current="page">Starter</span>
+        <span aria-hidden="true">·</span>
+        <a
+          href="https://github.com/Digitanalogik/phlogiston/blob/main/starter.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          >View source ↗</a
+        >
+      </nav>
+    </footer>
   </body>
 </html>

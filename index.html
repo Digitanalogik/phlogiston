@@ -41,15 +41,17 @@
       .site-header,
       .intro,
       .gallery,
+      .source,
       .site-footer {
         width: min(1180px, calc(100% - 48px));
         margin-inline: auto;
       }
       .site-header {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 24px;
+        gap: 16px 24px;
         padding-block: 28px;
         border-bottom: 1px solid var(--line);
       }
@@ -57,6 +59,26 @@
         font-size: 14px;
         font-weight: 900;
         letter-spacing: 0.18em;
+        text-decoration: none;
+      }
+      .site-nav {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 22px;
+      }
+      .site-nav a {
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        text-decoration: none;
+      }
+      .site-nav a:hover,
+      .site-nav a:focus-visible {
+        color: var(--ink);
+        text-decoration: underline;
       }
       .header-label,
       .eyebrow,
@@ -281,14 +303,45 @@
         font-size: 20px;
         line-height: 1;
       }
+      .source {
+        padding-bottom: 80px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .source p {
+        margin: 0;
+      }
+      .source a {
+        color: var(--accent);
+        font-weight: 700;
+      }
+      .source a:hover,
+      .source a:focus-visible {
+        text-decoration: underline;
+      }
       .site-footer {
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
-        gap: 20px;
+        gap: 12px 20px;
         padding-block: 26px;
         border-top: 1px solid var(--line);
         color: var(--muted);
         font-size: 10px;
+      }
+      .footer-nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 18px;
+      }
+      .footer-nav a {
+        color: var(--muted);
+        text-decoration: none;
+      }
+      .footer-nav a:hover,
+      .footer-nav a:focus-visible {
+        color: var(--ink);
+        text-decoration: underline;
       }
       @media (max-width: 720px) {
         .site-header,
@@ -321,8 +374,22 @@
   </head>
   <body>
     <header class="site-header">
-      <div class="wordmark">PHLOGISTON</div>
-      <span class="header-label">Effects gallery</span>
+      <a class="wordmark" href="index.html" aria-label="Phlogiston — effects gallery, home">PHLOGISTON</a>
+      <nav class="site-nav" aria-label="Primary">
+        <span class="header-label">Effects gallery</span>
+        <a
+          href="https://github.com/Digitanalogik/phlogiston"
+          target="_blank"
+          rel="noopener noreferrer"
+          >GitHub ↗</a
+        >
+        <a
+          href="https://github.com/Digitanalogik/phlogiston/blob/main/phlogiston.js"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Source</a
+        >
+      </nav>
     </header>
     <main>
       <section class="intro" aria-labelledby="page-title">
@@ -468,9 +535,52 @@
           </li>
         </ul>
       </section>
+      <section class="source" aria-label="Source code">
+        <p>
+          Like what you see? The demos are plain HTML and one JavaScript file —
+          <a
+            href="https://github.com/Digitanalogik/phlogiston"
+            target="_blank"
+            rel="noopener noreferrer"
+            >browse the repository on GitHub ↗</a
+          >,
+          <a
+            href="https://github.com/Digitanalogik/phlogiston/blob/main/phlogiston.js"
+            target="_blank"
+            rel="noopener noreferrer"
+            >read <code>phlogiston.js</code></a
+          >, or
+          <a
+            href="https://github.com/Digitanalogik/phlogiston/blob/main/README.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            >open the documentation ↗</a
+          >.
+        </p>
+      </section>
     </main>
     <footer class="site-footer">
       <span>One file. No dependencies.</span>
+      <nav class="footer-nav" aria-label="Footer">
+        <a
+          href="https://github.com/Digitanalogik/phlogiston"
+          target="_blank"
+          rel="noopener noreferrer"
+          >GitHub repository ↗</a
+        >
+        <a
+          href="https://github.com/Digitanalogik/phlogiston/blob/main/phlogiston.js"
+          target="_blank"
+          rel="noopener noreferrer"
+          >phlogiston.js</a
+        >
+        <a
+          href="https://github.com/Digitanalogik/phlogiston/blob/main/README.md"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Documentation</a
+        >
+      </nav>
       <span>Made for playing with light.</span>
     </footer>
   </body>

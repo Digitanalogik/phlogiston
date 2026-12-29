@@ -2,7 +2,7 @@
 
 Fire, plasma, water, smoke and gold that live inside HTML elements. One JavaScript file, no runtime dependencies.
 
-Try the [interactive gallery](./index.html), or open the [starter](./starter.html), [fog](./fog-hero.html), [gold](./gold-nameplate.html), and [water](./sea-background.html) demos.
+Try the [interactive gallery](./index.html) — or the [live gallery](https://demo.viest.in/) — or open the [starter](./starter.html), [fog](./fog-hero.html), [gold](./gold-nameplate.html), and [water](./sea-background.html) demos.
 
 ## Quick start
 

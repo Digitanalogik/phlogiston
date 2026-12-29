@@ -22,20 +22,33 @@
           sans-serif;
       }
 
-      .back-link {
+      .crumbs {
         position: fixed;
         top: 24px;
         left: 24px;
         z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
         color: #fff;
         font-size: 14px;
         font-weight: 700;
-        text-decoration: none;
         text-shadow: 0 1px 8px #000;
       }
-      .back-link:hover,
-      .back-link:focus-visible {
+      .crumbs a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .crumbs a:hover,
+      .crumbs a:focus-visible {
         text-decoration: underline;
+      }
+      .crumb-sep {
+        opacity: 0.6;
+      }
+      .crumb-current {
+        opacity: 0.85;
       }
 
       /* A plate of gold. The pointer is the lamp. */
@@ -91,7 +104,18 @@
     </style>
   </head>
   <body>
-    <a class="back-link" href="index.html">← All effects</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="index.html">← All effects</a>
+      <span class="crumb-sep" aria-hidden="true">/</span>
+      <span class="crumb-current" aria-current="page">Gold</span>
+      <span class="crumb-sep" aria-hidden="true">·</span>
+      <a
+        href="https://github.com/Digitanalogik/phlogiston/blob/main/gold-nameplate.html"
+        target="_blank"
+        rel="noopener noreferrer"
+        >View source ↗</a
+      >
+    </nav>
     <main class="plate">
       <h1 class="phlo-solid">Your Name</h1>
       <p class="phlo-etch">What you do, engraved</p>
