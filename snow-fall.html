@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Snow</title>
+    <script src="phlogiston.js" defer></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #05080c;
+        color: #fff;
+        font:
+          18px/1.5 system-ui,
+          sans-serif;
+      }
+
+      /* A quiet night. Snow settles on whatever is solid: letters, a button, and a branch drawn as an SVG. */
+      .night {
+        --phlo: snow;
+        --phlo-heat: 1; /* how hard it snows */
+        --phlo-depth: 1; /* how deep it lies */
+        transition: --phlo-fill 3s;
+        position: relative;
+        min-height: 100vh;
+        min-height: 100svh;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 28px;
+        overflow: hidden;
+        padding: 24px;
+        padding-top: 24vh;
+      }
+      .night.thaw {
+        --phlo-fill: 0; /* no more snow on the ground: it melts and drips */
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(72px, 21vw, 330px);
+        font-weight: 900;
+        line-height: 0.85;
+        letter-spacing: -0.04em;
+      }
+      p {
+        margin: 0;
+        max-width: 44ch;
+        text-align: center;
+        text-wrap: balance;
+        font-weight: 600;
+      }
+      .night h1 {
+        color: #4e6477;
+      }
+      .branch {
+        position: absolute;
+        left: 0;
+        top: 72px;
+        width: clamp(240px, 37vw, 620px);
+        overflow: visible;
+        color: #16222b;
+      }
+      button {
+        appearance: none;
+        border: 0;
+        border-radius: 14px;
+        background: #b7242a;
+        color: #fff;
+        font:
+          700 18px system-ui,
+          sans-serif;
+        padding: 18px 34px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #d1323a;
+      }
+      button:focus-visible {
+        outline: 3px solid #81e0ed;
+        outline-offset: 4px;
+      }
+
+      /* Room above an element is a roof for the snow to lie on. */
+      .ui {
+        min-height: 100vh;
+        display: grid;
+        grid-template-columns: minmax(0, 860px);
+        place-content: center;
+        justify-items: center;
+        gap: 72px;
+        padding: 96px 24px;
+        background: #0d151b;
+      }
+      .roof {
+        --phlo: snow;
+        --phlo-bleed: 34px 14px 14px;
+        --phlo-from: top; /* only on the roof, not on the floor */
+        width: 100%;
+        border-radius: 14px;
+        background: #213340;
+      }
+      .bar {
+        display: flex;
+        gap: 28px;
+        padding: 20px 28px;
+        font-weight: 700;
+      }
+      .card {
+        width: min(420px, 100%);
+        padding: 34px;
+        background: #1a2832;
+      }
+      .card h2 {
+        margin: 0 0 8px;
+        font-size: 30px;
+        line-height: 1.1;
+      }
+      .card p {
+        text-align: left;
+        font-weight: 400;
+      }
+
+      .crumbs {
+        position: fixed;
+        top: 24px;
+        left: 24px;
+        z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        text-shadow: 0 1px 8px #000;
+      }
+      .crumbs a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .crumbs a:hover,
+      .crumbs a:focus-visible {
+        text-decoration: underline;
+      }
+      .crumb-sep {
+        opacity: 0.6;
+      }
+      .crumb-current {
+        opacity: 0.85;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="index.html">← All effects</a>
+      <span class="crumb-sep" aria-hidden="true">/</span>
+      <span class="crumb-current" aria-current="page">Snow</span>
+      <span class="crumb-sep" aria-hidden="true">·</span>
+      <a
+        href="https://github.com/Digitanalogik/phlogiston/blob/main/snow-fall.html"
+        target="_blank"
+        rel="noopener noreferrer"
+        >View source ↗</a
+      >
+    </nav>
+    <main>
+      <header class="night">
+        <svg class="branch phlo-solid" viewBox="0 0 720 330" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-linecap="round">
+            <path stroke-width="30" d="M-30 150C30 190 78 178 128 146" />
+            <path stroke-width="20" d="M118 152C176 116 214 164 284 146" />
+            <path stroke-width="13" d="M272 149C330 132 372 176 452 158" />
+            <path stroke-width="8" d="M440 160C500 144 540 176 606 170" />
+            <path stroke-width="12" d="M120 148C150 110 186 92 236 84" />
+            <path stroke-width="8" d="M330 150C356 112 392 98 436 92" />
+            <path stroke-width="7" d="M226 150C250 196 286 214 326 222" />
+          </g>
+          <g fill="currentColor">
+            <path
+              transform="translate(150 84)"
+              d="M0 0Q12 -24 30 -23Q42 -38 60 -32Q72 -43 90 -32Q102 -38 120 -23Q132 -24 150 0L146 2L145 1L142 4L140 1L136 7L135 1L131 9L130 1L128 7L125 2L121 9L120 2L117 10L115 2L111 11L110 2L107 6L105 2L102 12L100 2L97 14L95 1L93 10L90 2L88 7L85 1L81 15L80 1L77 9L75 2L72 10L70 2L67 15L65 2L63 14L60 2L57 8L55 2L53 14L50 2L47 8L45 2L42 8L40 1L38 13L35 1L33 8L30 1L27 10L25 2L21 8L20 1L17 5L15 2L13 5L10 2L7 3L5 2L1 2L0 1z"
+            />
+            <path
+              transform="translate(236 66)"
+              d="M0 0Q9 -20 24 -19Q33 -32 48 -27Q57 -36 72 -27Q81 -32 96 -19Q105 -20 120 0L116 2L115 1L111 3L110 1L108 8L105 2L101 7L100 1L96 5L95 1L93 11L90 2L88 7L85 1L82 12L80 2L78 7L75 2L72 11L70 1L67 7L65 2L63 11L60 1L58 12L55 2L53 11L50 1L47 10L45 1L42 13L40 1L36 11L35 1L32 9L30 1L28 7L25 1L21 9L20 1L17 9L15 1L12 8L10 1L6 4L5 2L2 2L0 1z"
+            />
+            <path
+              transform="translate(376 92)"
+              d="M0 0Q12 -24 30 -23Q42 -38 60 -32Q72 -43 90 -32Q102 -38 120 -23Q132 -24 150 0L146 2L145 1L142 4L140 1L136 7L135 1L131 9L130 1L128 7L125 2L121 9L120 2L117 10L115 2L111 11L110 2L107 6L105 2L102 12L100 2L97 14L95 1L93 10L90 2L88 7L85 1L81 15L80 1L77 9L75 2L72 10L70 2L67 15L65 2L63 14L60 2L57 8L55 2L53 14L50 2L47 8L45 2L42 8L40 1L38 13L35 1L33 8L30 1L27 10L25 2L21 8L20 1L17 5L15 2L13 5L10 2L7 3L5 2L1 2L0 1z"
+            />
+            <path
+              transform="translate(566 172)"
+              d="M0 0Q12 -24 30 -23Q42 -38 60 -32Q72 -43 90 -32Q102 -38 120 -23Q132 -24 150 0L146 2L145 1L142 4L140 1L136 7L135 1L131 9L130 1L128 7L125 2L121 9L120 2L117 10L115 2L111 11L110 2L107 6L105 2L102 12L100 2L97 14L95 1L93 10L90 2L88 7L85 1L81 15L80 1L77 9L75 2L72 10L70 2L67 15L65 2L63 14L60 2L57 8L55 2L53 14L50 2L47 8L45 2L42 8L40 1L38 13L35 1L33 8L30 1L27 10L25 2L21 8L20 1L17 5L15 2L13 5L10 2L7 3L5 2L1 2L0 1z"
+            />
+            <path
+              transform="translate(452 158)"
+              d="M0 0Q7 -17 19 -16Q26 -28 38 -23Q46 -31 57 -23Q65 -28 76 -16Q84 -17 96 0L93 3L90 2L89 6L85 2L82 7L80 2L78 11L75 1L73 7L70 2L68 6L65 1L62 14L60 2L57 13L55 1L53 8L50 1L48 8L45 1L43 14L40 1L38 11L35 2L32 14L30 2L28 13L25 1L22 6L20 1L16 7L15 2L11 8L10 1L7 7L5 1L2 3L0 2z"
+            />
+            <path
+              transform="translate(290 224)"
+              d="M0 0Q9 -20 24 -19Q33 -32 48 -27Q57 -36 72 -27Q81 -32 96 -19Q105 -20 120 0L116 2L115 1L111 3L110 1L108 8L105 2L101 7L100 1L96 5L95 1L93 11L90 2L88 7L85 1L82 12L80 2L78 7L75 2L72 11L70 1L67 7L65 2L63 11L60 1L58 12L55 2L53 11L50 1L47 10L45 1L42 13L40 1L36 11L35 1L32 9L30 1L28 7L25 1L21 9L20 1L17 9L15 1L12 8L10 1L6 4L5 2L2 2L0 1z"
+            />
+            <path
+              transform="translate(60 118)"
+              d="M0 0Q7 -17 19 -16Q26 -28 38 -23Q46 -31 57 -23Q65 -28 76 -16Q84 -17 96 0L93 3L90 2L89 6L85 2L82 7L80 2L78 11L75 1L73 7L70 2L68 6L65 1L62 14L60 2L57 13L55 1L53 8L50 1L48 8L45 1L43 14L40 1L38 11L35 2L32 14L30 2L28 13L25 1L22 6L20 1L16 7L15 2L11 8L10 1L7 7L5 1L2 3L0 2z"
+            />
+          </g>
+        </svg>
+        <h1 class="phlo-solid">SNOW</h1>
+        <p class="phlo-break">
+          Sweep the snow with your pointer. Click or tap to shake it off.
+        </p>
+        <button class="phlo-solid" type="button" aria-pressed="false">
+          Melt it
+        </button>
+      </header>
+      <section class="ui">
+        <nav class="roof bar" aria-label="Example">
+          <span>Home</span><span>Work</span><span>Contact</span>
+        </nav>
+        <article class="roof card">
+          <h2>A card with a roof</h2>
+          <p>Give an element some bleed at the top, and snow lies on it.</p>
+        </article>
+      </section>
+    </main>
+    <script>
+      const night = document.querySelector(".night");
+      const melt = night.querySelector("button");
+      melt.addEventListener("click", () => {
+        const warm = night.classList.toggle("thaw");
+        melt.textContent = warm ? "Let it snow" : "Melt it";
+        melt.setAttribute("aria-pressed", warm);
+      });
+    </script>
+  </body>
+</html>

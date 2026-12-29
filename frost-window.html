@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Frost</title>
+    <script src="phlogiston.js" defer></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #05080c;
+        color: #fff;
+        font:
+          18px/1.5 system-ui,
+          sans-serif;
+      }
+
+      /* A frozen window. Ice grows in from the frame, and a warm finger wipes the view clear. */
+      .window {
+        --phlo: frost;
+        --phlo-palette: dawn; /* the light behind the glass. Try glacier, zen or silver */
+        --phlo-fill: 0.6; /* how far the ice has grown */
+        animation: freeze 7s cubic-bezier(0.3, 0.7, 0.4, 1) both;
+        position: relative;
+        min-height: 100vh;
+        min-height: 100svh;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 28px;
+        overflow: hidden;
+        padding: 24px;
+        background: #0d151b;
+      }
+      @keyframes freeze {
+        from {
+          --phlo-fill: 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .window {
+          animation: none;
+        }
+      }
+      .view {
+        position: absolute;
+        z-index: -2; /* behind the ice */
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(72px, 21vw, 330px);
+        font-weight: 900;
+        line-height: 0.85;
+        letter-spacing: -0.04em;
+      }
+      p {
+        margin: 0;
+        max-width: 44ch;
+        text-align: center;
+        text-wrap: balance;
+        font-weight: 600;
+      }
+      .window p {
+        position: absolute; /* low, over the lake, so that the sun stays in view */
+        bottom: 9vh;
+        padding: 0 24px;
+        text-shadow: 0 1px 10px #000;
+      }
+
+      .ui {
+        min-height: 100vh;
+        display: grid;
+        grid-template-columns: minmax(0, 860px);
+        place-content: center;
+        justify-items: center;
+        gap: 96px;
+        padding: 96px 24px;
+        background: #0a1015;
+      }
+      /* Room below an element grows icicles. */
+      .eaves {
+        --phlo: frost;
+        --phlo-palette: glacier;
+        --phlo-bleed: 0 0 72px;
+        display: flex;
+        gap: 28px;
+        width: 100%;
+        padding: 22px 28px;
+        border-radius: 14px;
+        background: #13202a;
+        font-weight: 700;
+      }
+      .cold {
+        --phlo: frost;
+        --phlo-palette: glacier;
+        --phlo-bleed: 0 0 34px;
+        appearance: none;
+        border: 0;
+        border-radius: 14px;
+        background: #17435a;
+        color: #fff;
+        font:
+          700 20px system-ui,
+          sans-serif;
+        padding: 24px 48px;
+        cursor: pointer;
+        transition: --phlo-fill 1.2s;
+      }
+      .cold:hover,
+      .cold:focus-visible {
+        --phlo-fill: 0.2; /* it thaws when somebody comes close */
+      }
+      .cold:focus-visible {
+        outline: 3px solid #81e0ed;
+        outline-offset: 4px;
+      }
+      /* From the center, one crystal grows. */
+      .crystal {
+        --phlo: frost;
+        --phlo-palette: zen;
+        --phlo-from: center;
+        width: min(420px, 100%);
+        aspect-ratio: 1;
+        border-radius: 14px;
+      }
+
+      .crumbs {
+        position: fixed;
+        top: 24px;
+        left: 24px;
+        z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        text-shadow: 0 1px 8px #000;
+      }
+      .crumbs a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .crumbs a:hover,
+      .crumbs a:focus-visible {
+        text-decoration: underline;
+      }
+      .crumb-sep {
+        opacity: 0.6;
+      }
+      .crumb-current {
+        opacity: 0.85;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="index.html">← All effects</a>
+      <span class="crumb-sep" aria-hidden="true">/</span>
+      <span class="crumb-current" aria-current="page">Frost</span>
+      <span class="crumb-sep" aria-hidden="true">·</span>
+      <a
+        href="https://github.com/Digitanalogik/phlogiston/blob/main/frost-window.html"
+        target="_blank"
+        rel="noopener noreferrer"
+        >View source ↗</a
+      >
+    </nav>
+    <main>
+      <header class="window">
+        <svg
+          class="view"
+          viewBox="0 0 1200 700"
+          preserveAspectRatio="xMidYMid slice"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="sky" x2="0" y2="1">
+              <stop stop-color="#060a10" />
+              <stop offset="0.45" stop-color="#1b2a37" />
+              <stop offset="0.78" stop-color="#5a6470" />
+              <stop offset="0.93" stop-color="#d08a62" />
+              <stop offset="1" stop-color="#ffd2a4" />
+            </linearGradient>
+            <radialGradient id="glow">
+              <stop stop-color="#fff1da" stop-opacity="0.95" />
+              <stop offset="0.12" stop-color="#ffc48c" stop-opacity="0.55" />
+              <stop offset="1" stop-color="#ffb27a" stop-opacity="0" />
+            </radialGradient>
+            <linearGradient id="far" x2="0" y2="1">
+              <stop stop-color="#33455a" />
+              <stop offset="1" stop-color="#a88a80" />
+            </linearGradient>
+            <linearGradient id="mid" x2="0" y2="1">
+              <stop stop-color="#16222d" />
+              <stop offset="1" stop-color="#4d5560" />
+            </linearGradient>
+            <linearGradient id="lake" x2="0" y2="1">
+              <stop stop-color="#7a6660" />
+              <stop offset="0.25" stop-color="#25323d" />
+              <stop offset="1" stop-color="#060a0e" />
+            </linearGradient>
+            <linearGradient id="beam" x2="0" y2="1">
+              <stop stop-color="#81e0ed" stop-opacity="0" />
+              <stop offset="1" stop-color="#c2f3fa" />
+            </linearGradient>
+          </defs>
+          <path fill="url(#sky)" d="M0 0H1200V500H0z" />
+          <circle cx="480" cy="452" r="330" fill="url(#glow)" />
+          <circle cx="480" cy="452" r="17" fill="#fff6e6" />
+          <g id="ridges" transform="translate(0 500)">
+            <path
+              fill="url(#far)"
+              d="M0 0L0 -19L19 -47L38 -65L56 -62L75 -62L94 -58L112 -66L131 -75L150 -56L169 -66L188 -50L206 -50L225 -34L244 -41L262 -37L281 -46L300 -63L319 -44L338 -38L356 -38L375 -47L394 -40L412 -50L431 -55L450 -51L469 -43L488 -39L506 -50L525 -50L544 -53L562 -58L581 -76L600 -81L619 -85L638 -80L656 -79L675 -93L694 -80L712 -75L731 -85L750 -81L769 -82L788 -84L806 -96L825 -90L844 -84L862 -82L881 -70L900 -77L919 -80L938 -77L956 -70L975 -50L994 -51L1012 -65L1031 -61L1050 -80L1069 -83L1088 -96L1106 -111L1125 -100L1144 -95L1162 -73L1181 -46L1200 -43L1200 0z"
+            />
+            <path
+              fill="url(#beam)"
+              d="M1018-420h3V0h-3zM1040-300h1.500V0h-1.500z"
+            />
+            <path
+              fill="url(#mid)"
+              d="M0 0L0 -24L19 -51L38 -49L56 -75L75 -97L94 -107L112 -106L131 -112L150 -131L169 -153L188 -154L206 -152L225 -143L244 -147L262 -133L281 -127L300 -108L319 -85L338 -70L356 -59L375 -54L394 -49L412 -52L431 -41L450 -39L469 -31L488 -32L506 -32L525 -36L544 -37L562 -37L581 -32L600 -35L619 -34L638 -31L656 -33L675 -37L694 -36L712 -38L731 -49L750 -56L769 -63L788 -72L806 -70L825 -73L844 -73L862 -74L881 -85L900 -89L919 -83L938 -92L956 -112L975 -114L994 -117L1012 -141L1031 -142L1050 -132L1069 -133L1088 -116L1106 -77L1125 -62L1144 -63L1162 -48L1181 -47L1200 -53L1200 0z"
+            />
+            <path
+              fill="#0a1117"
+              d="M0 0L0 -48L19 -51L38 -47L56 -42L75 -34L94 -30L112 -27L131 -29L150 -27L169 -15L188 -11L206 -9L225 -14L244 -16L262 -21L281 -22L300 -18L319 -18L338 -23L356 -21L375 -24L394 -23L412 -26L431 -24L450 -25L469 -22L488 -21L506 -19L525 -17L544 -18L562 -18L581 -16L600 -15L619 -15L638 -16L656 -16L675 -17L694 -20L712 -23L731 -26L750 -26L769 -30L788 -33L806 -36L825 -43L844 -44L862 -50L881 -54L900 -55L919 -57L938 -55L956 -56L975 -49L994 -43L1012 -43L1031 -43L1050 -42L1069 -44L1088 -35L1106 -42L1125 -48L1144 -55L1162 -49L1181 -45L1200 -52L1200 0z"
+            />
+            <path fill="#ff2a24" d="M1006-96h3v18h-3zM1027-70h2v12h-2z" />
+          </g>
+          <path fill="url(#lake)" d="M0 500H1200V700H0z" />
+          <use
+            href="#ridges"
+            transform="matrix(1 0 0 -.7 0 850)"
+            opacity="0.35"
+          />
+          <path
+            fill="#ffd2a4"
+            opacity="0.7"
+            d="M456 503q22-2 44 0q-22 2-44 0zM453 509q24-3 49 0q-24 3-49 0zM462 517q17-3 33 0q-17 3-33 0zM450 525q33-3 66 0q-33 3-66 0zM448 535q29-3 58 0q-29 3-58 0zM453 546q23-4 47 0q-23 4-47 0zM457 558q16-4 32 0q-16 4-32 0zM472 571q16-4 32 0q-16 4-32 0zM461 585q25-5 50 0q-25 5-50 0zM450 601q23-5 46 0q-23 5-46 0zM468 618q15-5 30 0q-15 5-30 0zM469 636q20-6 39 0q-20 6-39 0zM448 655q20-6 41 0q-20 6-41 0zM469 675q16-6 32 0q-16 6-32 0zM456 697q14-7 27 0q-14 7-27 0z"
+          />
+        </svg>
+        <h1 class="phlo-fuel">FROST</h1>
+        <p class="phlo-break">
+          Wipe the window with your pointer. Click or tap to crack the ice.
+        </p>
+      </header>
+      <section class="ui">
+        <nav class="eaves" aria-label="Example">
+          <span>Home</span><span>Work</span><span>Contact</span>
+        </nav>
+        <button class="cold" type="button">Come closer</button>
+        <div class="crystal"></div>
+      </section>
+    </main>
+  </body>
+</html>

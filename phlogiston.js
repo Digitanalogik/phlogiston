@@ -1,6 +1,6 @@
 /*!
- * Phlogiston 1.4.0
- * Fire, plasma, water, smoke, gold and stars that live inside HTML elements. No dependencies.
+ * Phlogiston 1.5.0
+ * Fire, water, smoke, gold, stars, fireworks, snow and frost that live inside HTML elements. No dependencies.
  * Licensed under the Apache License, Version 2.0. See LICENSE.
  *
  *   <script src="phlogiston.js" defer></script>
@@ -14,7 +14,8 @@
  *   3  Shader library    noise, zones and life support shared by every effect
  *   4  Effects           one GLSL function each
  *   5  Simulations       fire (feedback), inferno (fluid), water (waves and tide), smoke and fog (fluid, light, particles),
- *                       gold (a relief made from the page's own shapes), stars and space (single stars, and a nebula lit by one of them)
+ *                       gold (a relief made from the page's own shapes), stars and space (single stars, and a nebula lit by one of them),
+ *                       fireworks (sparks on their true curves), snow (settles on ledges) and frost (feathers of ice that grow and melt)
  *   6  GPU               one shared WebGL 2 context for the whole page
  *   7  Masks             fuel, firebreaks, solids and etched text, read from the DOM
  *   8  Vitals            breath, wandering hotspots, touch
@@ -42,17 +43,17 @@
     speed: [1, 0, 8], // how fast time runs
     scale: [1, 0.1, 12], // size of the features
     spread: [1, 0, 1], // 1: alive everywhere, 0: only around hotspots and touch
-    fill: [1, 0, 1], // progress, from the left; for water and fog, how far they reach; gold ends in torn leaf; words written in stars gather
+    fill: [1, 0, 1], // progress, from the left; for water and fog, how far they reach; gold ends in torn leaf; words written in stars or sparks gather; how much snow lies, and how far frost has grown
     glass: [0, 0, 1], // thick glass in front
-    touch: [1, 0, 3], // response to the pointer; on gold, 0 fixes the lamp; in space, the size of the black hole
+    touch: [1, 0, 3], // response to the pointer; on gold, 0 fixes the lamp; in space, the size of the black hole; on frost, the warmth of the finger
     calm: [1, 0, 1], // strength of firebreaks
-    sparks: [1, 0, 4], // sparks above flames, raindrops on water, dust in smoke, glints on gold, shooting stars
+    sparks: [1, 0, 4], // sparks above flames, raindrops on water, dust in smoke, glints on gold, snow and ice, shooting stars, glitter in fireworks
     pixel: [1, 1, 64], // size of one rendered pixel, in CSS px
     colors: [0, 0, 32768], // limit the palette, 0 for no limit
     resolution: [1, 0.1, 3], // render density multiplier
     seed: [0, -1e6, 1e6], // pick a different, repeatable variation
     bevel: [0, 0, 120], // gold: width of the slopes in px, 0 to choose by size
-    depth: [1, -3, 3], // gold: how high things stand, below 0 they sink in
+    depth: [1, -3, 3], // gold: how high things stand, below 0 they sink in; how deep snow lies; fireworks: how high the water stands
   };
   const WORDS = ["palette", "from", "bleed", "layer", "finish"];
   const FROM = {
@@ -159,6 +160,14 @@
       "#04030b 0%, #170a2b 13%, #470f40 27%, #a3215a 42%, #ee5a74 56%, #ffae84 67%, #ffe2b8 76%, #7fc4ff 88%, #e6f5ff 100%",
     hubble:
       "#04060a 0%, #1a1109 13%, #4b2609 27%, #a4570f 42%, #e6a23a 56%, #ffe0a0 67%, #aee9d6 77%, #35b9cc 88%, #dcffff 100%",
+    // for a winter night: many metals at once, then steel, lamplight, ice and the first sun of the year
+    gala: "#020308 0%, #3a0f3c 16%, #b8202c 30%, #ff7a2a 44%, #ffd24a 56%, #5fe08a 67%, #3fc4ff 78%, #c3b6ff 89%, #ffffff 100%",
+    moonlight:
+      "#05090f 0%, #11202f 14%, #2b4a67 30%, #5d86a9 46%, #9cbfd9 62%, #d2e5f1 78%, #f2f8fc 90%, #ffffff 100%",
+    dawn: "#060a13 0%, #15233b 14%, #33486c 30%, #67769a 46%, #a9a2b8 60%, #ecc3ae 74%, #ffe3c4 88%, #fffaf2 100%",
+    glacier:
+      "#02060b 0%, #0a1c28 13%, #174158 28%, #2f7a96 43%, #66b4cc 57%, #a9dcea 70%, #dcf3f9 84%, #ffffff 100%",
+    zen: "#030608 0%, #0c151b 12%, #1d3340 27%, #3a6175 43%, #1fa9c1 58%, #81e0ed 72%, #dfe8ef 87%, #ffffff 100%",
     mono: "#000000 0%, #ffffff 100%",
   };
 
@@ -267,6 +276,8 @@
       }
       return out;
     }
+    const first = PALETTES[spec] ? "" : splitTop(spec)[0];
+    if (PALETTES[first]) spec = first; // a list of names, for fireworks
     let stops = splitTop(PALETTES[spec] || spec).map((part) => {
       const m = /\s([\d.]+)%$/.exec(part);
       return {
@@ -1116,6 +1127,160 @@ vec4 phlo(vec2 p, float life){
   float al = 1.;
   if (uHasMask > .5){ vec3 s = soft(p); if (uFrom == 7){ al = mask(p).r; c += pal(.94)*smoothstep(.80, .5, s.r)*.30; } else c = c*(1. - .78*s.r*smoothstep(.55, 1., uFill)) + dustOf(p); c += rimOf(p); }
   return vec4(c, al*inside(p)*smoothstep(.04, .62, life));
+}`,
+  };
+
+  /* ── Fireworks ──
+   Every spark is worked out from its number and the age of its shell, with drag and gravity, so its trail is the true curve it
+   has flown. This part draws what the sparks light up: smoke from earlier shells, still water, and the edges of letters and boxes. */
+
+  const SHOW = `
+#define OWN_FILL
+uniform vec4 uLamp[6], uPuff[8], uWords[8]; uniform vec3 uTint[6], uWordInk[8]; uniform float uOwn, uShore, uWind, uFlat;      // lamps: place, reach, light. puffs: place, size, density. shore: height of the waterline, or -1
+float open(vec2 p){                                // sparks may fly out into the room around the element, and fade at its very edge
+  vec2 o = max(max(uBox.xy - p, p - uBox.xy - uBox.zw), 0.)/max(max(uBox.xy, uSize - uBox.xy - uBox.zw), 1.); return smoothstep(1., .62, length(o));
+}
+vec3 air(vec2 p, float w){                         // smoke that hangs where shells have opened, lit by the ones that open now
+  float d = 0.; vec3 l = vec3(0.), far = vec3(0.); float unit = min(uBox.z, uBox.w)*.5 + 40.;
+  for (int i = 0; i < 8; i++) if (uPuff[i].w > .003){ vec2 o = (p - uPuff[i].xy)/uPuff[i].z; d += uPuff[i].w*exp(-dot(o, o)*1.5); }
+  for (int i = 0; i < 6; i++) if (uLamp[i].w > .003){ vec2 o = p - uLamp[i].xy; float r = dot(o, o)/(uLamp[i].z*uLamp[i].z); l += uTint[i]*uLamp[i].w/(1. + r*1.6); far += uTint[i]*uLamp[i].w*exp(-r*.55); }
+  d = 1. - exp(-d*.95); if (d > .006){ vec2 q = (p - vec2(uWind, 0.))/(unit*.42*uScale); float a = fbm(q*vec2(1., 1.25) + uSeed, uT*.10), b = noise(q*2.6 + a*1.4 + 7., uT*.16); d *= smoothstep(-.35, .75, a*1.15 + b*.45); }
+  return l*d*.46 + far*.015 + pal(.30)*d*.030;
+}
+vec3 rimOf(vec2 p){                                // letters and boxes catch the light of every shell on the side that faces it
+  float k = soft(p).b*(1. - mask(p).b); if (k < .004) return vec3(0.);
+  vec2 e = vec2(2.5, 0.), g = vec2(soft(p + e.xy).b - soft(p - e.xy).b, soft(p + e.yx).b - soft(p - e.yx).b), n = -g/max(length(g), 1e-4); vec3 c = vec3(0.);
+  for (int i = 0; i < 6; i++) if (uLamp[i].w > .003){ vec2 o = uLamp[i].xy - p; float r = length(o), s = max(dot(n, o/max(r, 1.))*.7 + .3, 0.); c += uTint[i]*uLamp[i].w*s*s/(1. + r*r/(uLamp[i].z*uLamp[i].z*2.2)); }
+  return c*k*k*3.4;
+}
+vec3 haze(vec2 p){                                 // the glow of many small flames inside a word
+  float w = soft(p).r; if (w < .01) return vec3(0.); vec3 c = vec3(0.);
+  float best = -9.; for (int i = 0; i < 8; i++) if (uWords[i].z > 0.){ vec2 a = p - uWords[i].xy, b = uWords[i].zw - a; float d = min(min(a.x, b.x), min(a.y, b.y)); if (d > best){ best = d; c = uWordInk[i]; } }
+  return c*w*w*(.10 + .09*noise(p/9. + uSeed, uT*3.))*smoothstep(.45, 1., uFill)*uHeat;
+}
+`;
+  EFFECTS.fireworks = {
+    palette: "gala",
+    from: "bottom",
+    res: 1,
+    sim: "show",
+    over: true,
+    glsl:
+      SHOW +
+      `
+vec4 phlo(vec2 p, float life){
+  float a = (1. - uOwn)*(uSize.x > uBox.z || uSize.y > uBox.w ? smoothstep(uPx, -uPx, edge(p)) : 1.), dive = uShore - p.y; vec3 c, base = pal(0.);
+  if (uShore > 0. && dive > 0.){                   // still water: the same air upside down, drawn out by small waves that grow towards the shore
+    float far = dive/max(uShore - uBox.y, 1.), w = noise(vec2(p.x/(26. + dive*.9), dive/(1.6 + dive*.055)), uT*.9), v = noise(vec2(p.x/(90. + dive*2.) + 9., dive/(5. + dive*.12)), uT*.5);
+    vec2 q = vec2(p.x + (w*3. + v*7.)*(.3 + far*2.2), uShore + dive/uFlat + (w + v)*(2. + far*14.)); c = air(q, 1.)*(.80 - .30*far);
+    for (int i = 0; i < 6; i++) if (uLamp[i].w > .003){ float x = (q.x - uLamp[i].x)/(uLamp[i].z*(.16 + .20*far)), y = (q.y - uLamp[i].y)/(uLamp[i].z*.8); c += uTint[i]*uLamp[i].w*exp(-x*x - y*y)*smoothstep(-.25, .8, w + v*.6)*.22; }
+    c += pal(.42)*.010*smoothstep(.45, .9, w + v*.4)*(1. - far*.6); c += (pal(.80)*.05 + c*1.4)*exp(-dive/1.4);
+  } else c = air(p, 0.);
+  if (uHasMask > .5) c += haze(p) + rimOf(p);
+  c *= .15 + .85*min(uHeat, 1.4); float ga = clamp(max(c.r, max(c.g, c.b))*2.2, 0., 1.), k = max(a, ga);
+  return vec4((base*a + c)/max(k, .001), k*open(p)*smoothstep(.0, .3, uBreath));
+}`,
+  };
+
+  /* ── Snow ──
+   Flakes fall at every distance and drift with a wind that the pointer stirs. Letters, boxes, the element's own top edge and its
+   floor are ledges: snow settles on them, slides where it is too steep, and falls off when it is shaken. */
+
+  const SNOW = `
+#define OWN_FILL
+#define OWN_CALM
+uniform float uOwn, uGround, uLayer; uniform vec3 uMoon;   // ground: height of the far drift in px. moon: where the light comes from
+float glint(vec2 p, float share){                  // single crystals that flash as the light moves
+  vec2 c = floor(p/2.6), h = h22(c + 31.), o = fract(p/2.6) - .25 - .5*h; float t = sin(h.x*90. + uT*(.5 + h.y) + dot(p, uMoon.xy)*.035); return step(1. - share, h21(c + 7.))*pow(max(t, 0.), 26.)*exp(-dot(o, o)*16.);
+}
+vec3 white(vec3 n, float shade){                   // snow is lit from all around, and blue where the lamp does not reach
+  float d = clamp(dot(n, normalize(uMoon))*.55 + .45, 0., 1.); return pal(mix(.42, 1., d*d*(3. - 2.*d))*(1. - .30*shade));
+}
+`;
+  EFFECTS.snow = {
+    palette: "moonlight",
+    from: "all",
+    res: 1,
+    sim: "snow",
+    both: true,
+    glsl:
+      SNOW +
+      `
+vec4 phlo(vec2 p, float life){                      // the night behind it, a far drift, and words made of snow
+  float up = clamp((p.y - uBox.y)/uBox.w, 0., 1.), a = uLayer > 1.5 ? 0. : (1. - uOwn)*(uSize.x > uBox.z || uSize.y > uBox.w ? smoothstep(uPx, -uPx, edge(p)) : 1.);
+  vec3 c = mix(pal(.12), pal(0.), smoothstep(0., .8, up))*a; float k = a;
+  if (uLayer < 1.5 && uGround > 0. && edge(p) < 0.){
+    float y = p.y - uBox.y, h = uGround*(1.15 + .55*noise(vec2(p.x/(uGround*4.2) + uSeed, 3.), 0.) + .20*noise(vec2(p.x/(uGround*1.3), 8.), 0.)), m = smoothstep(-1.2, 1.2, (h - y)/max(uPx, .8)); float d = h - y; c = mix(c, mix(pal(.31 + .05*noise(vec2(p.x/60., d/14.), 0.)), pal(.17), smoothstep(0., h*.9, d)) + pal(.60)*.35*exp(-max(d, 0.)/5.), m); k = max(k, m);
+  }
+  if (uHasMask > .5 && uLayer < 1.5){ float w = mask(p).r; if (w > .01){
+    vec2 e = vec2(2., 0.); vec3 n = normalize(vec3(soft(p - e.xy).r - soft(p + e.xy).r, soft(p - e.yx).r - soft(p + e.yx).r, .42)) + vec3(0., 0., .25); vec3 s = white(n, .10 + .12*noise(p/1.8, 0.) + .10*noise(p/13., 1.)) + glint(p, .05*uSparks)*2.; c = mix(c, s, w); k = max(k, w); } }
+  return vec4(c/max(k, .001), k*smoothstep(.0, .3, uBreath));
+}`,
+  };
+
+  /* ── Frost ──
+   Feathers of ice, grown once: a curved stem, branches, and twigs on the branches. What is kept is the moment the ice reaches each
+   place, so it can grow, melt under a warm finger, and freeze again crystal by crystal. */
+
+  const FROST = `
+#define OWN_FILL
+#define OWN_CALM
+uniform sampler2D uIce, uMelt; uniform float uOwn, uFront, uGrows; uniform vec4 uCrack[3], uDrop[12]; uniform vec3 uSun;      // front: how far the ice has come. crack: place, reach, strength. drop: place, size, speed. sun: place, reach of the light behind the glass
+vec2 crack(vec2 p, vec4 k, out float line){        // a star of breaks. Returns how far the splinter here has moved
+  vec2 o = p - k.xy; float r = length(o), a = atan(o.y, o.x), n = 11., s = floor(k.x + k.y); float x = (a/TAU + .5)*n + .55*noise(vec2(a*2.2 + s, r/46.), 0.) + .16*noise(vec2(a*7., r/13. + s), 0.), i = floor(x), f = x - i; i = mod(i, n);
+  vec2 h = h22(vec2(i, s)), g = h22(vec2(mod(i + 1., n), s)); float w = TAU/n*r, d0 = f*w, d1 = (1. - f)*w, len = uCrackLen();
+  float y = pow(r/(20. + 13.*h.x), .82) + h.y, j = floor(y), fy = y - j, ring = min(fy, 1. - fy)*(24. + 13.*h.x), on = step(r, k.z);
+  float ray = max(smoothstep(1.5, .3, d0)*step(r, len*(.35 + .65*h.y)), smoothstep(1.5, .3, d1)*step(r, len*(.35 + .65*g.y))), arc = smoothstep(1.3, .3, ring)*step(.38, h21(vec2(i*7. + j, s)))*step(r, len*(.18 + .34*h.x))*step(6., r);
+  line = max(ray, arc)*on*k.w; return (h22(vec2(i*3. + j*17., s + 5.)) - .5)*7.*on*k.w*smoothstep(len*.8, 0., r);
+}
+`.replace("uCrackLen()", "(.30*min(uBox.z, uBox.w) + 60.)");
+  EFFECTS.frost = {
+    palette: "glacier",
+    from: "edges",
+    res: 1,
+    sim: "frost",
+    over: true,
+    glsl:
+      FROST +
+      `
+vec4 cell_(vec2 p, float s){ vec2 c = floor(p/s), h = h22(c + 19.); return vec4(fract(p/s) - .5 - .5*(h - .5), h21(c + 3.), h.x); }
+vec4 phlo(vec2 p, float life){
+  float inside_ = smoothstep(uPx*.7, -uPx*.7, edge(p)), px = max(uPx, .6), line = 0.; vec2 q = p, m = texture(uMelt, p/uSize).rg;
+  for (int i = 0; i < 3; i++) if (uCrack[i].w > .004){ float l; q += crack(p, uCrack[i], l); line = max(line, l); }
+  vec2 to = uSun.xy - p; float far = length(to), lamp = exp(-far*far/(uSun.z*uSun.z)), wide = exp(-far/(uSun.z*1.5)); vec2 l = to/max(far, 1.);
+  // the ice that is here by now, and has not been melted: first the tips of the twigs go, and the stems come back first
+  vec4 ice = texture(uIce, q/uSize); float solid = step(ice.r, 1.4), h = ice.g*solid, fine = ice.a, dir = ice.b*PI, thr = .20 + .60*(1. - fine), dry = 1. - smoothstep(thr - .13, thr + .13, m.r + .10*noise(p/5., 2.)*step(.02, m.r));
+  float on = smoothstep(0., .010, uFront*1.03 - ice.r)*solid*dry, tip = exp(-max(uFront*1.03 - ice.r, 0.)*46.)*on*uGrows;
+  float facet = abs(dot(vec2(cos(dir), sin(dir)), l)); float sway = .5 + .5*sin(dir*2. + ice.r*9. + uT*.13); facet = pow(facet, 4.)*(.35 + .9*sway); float cut = texture(uIce, (q + l*px*1.3)/uSize).g - texture(uIce, (q - l*px*1.3)/uSize).g;
+  float rime = exp(edge(p)/(.055*min(uBox.z, uBox.w) + 7.))*smoothstep(.0, .35, uFront)*dry*(uFrom == 4 || uFrom == 6 ? 1. : 0.), grain = .5 + .5*noise(p/1.5, 1.), dust = smoothstep(.55, 1., grain)*(.10 + .55*rime) + rime*.18;      // fine hoar near the frame
+  float body = on*(.055 + .36*facet + .07*noise(p/23. + uSeed, 3.)), ridge = on*(h*h*(.40 + .75*facet + .25*sway) + max(cut, 0.)*.75), shade = on*max(-cut, 0.);
+  float lit = (.13 + .95*wide + .75*lamp)*(.35 + .65*uHeat), a = clamp(body*.80 + ridge*.95 + dust*.55 + tip*.5, 0., 1.); vec3 c = pal(clamp(.17 + .83*pow((ridge*1.15 + body*1.1 + dust*.30)*lit + tip*.45, .64), 0., 1.));      // in the shade ice is blue, and in the light it has the colour of the light
+  // single facets that flash
+  vec4 g = cell_(p, 4.2); float s = pow(max(sin(g.w*80. + uT*(.4 + g.z) + dot(p, vec2(.02, .013)) + uSun.x*.02), 0.), 30.)*step(1. - .16*min(uSparks, 4.)*.5, g.z)*exp(-dot(g.xy, g.xy)*60.)*(on*h + dust*.6); c += pal(1.)*s*3.; a = max(a, min(s*2., 1.));
+  // letters cut from ice: thicker, with a rim that bends the light
+  if (uHasMask > .5){
+    float w = mask(p).r; if (w > .01){ vec2 e = vec2(2.2, 0.), n = vec2(soft(p - e.xy).r - soft(p + e.xy).r, soft(p - e.yx).r - soft(p + e.yx).r); float rim = clamp(length(n)*1.6, 0., 1.), up = dot(n, normalize(vec2(-.4, 1.)))*2.2, k = smoothstep(0., .16, uFront); vec4 i2 = texture(uIce, (p + n*26.)/uSize); float r2_ = step(i2.r, 1.4)*i2.g;
+      vec3 b = pal(clamp((.60 + .20*wide + .08*lamp + .22*r2_ + .10*noise(p/17. + n*3., 4.) + .34*max(up, 0.) - .42*max(-up, 0.))*(.70 + .30*uHeat), 0., 1.)) + pal(1.)*(pow(max(up, 0.), 3.)*.9 + s*2.); float wa = w*k*min(.80 + .30*rim + .2*r2_, 1.); wa *= 1. - .8*smoothstep(.5, 1.1, m.r); c = mix(c, b, w); a = mix(a, wa, w); }
+    float body_ = soft(p).b; a *= 1. - .35*smoothstep(.75, 1., body_);
+  }
+  // cracks catch the light, and are dark beside it
+  if (line > .003){ c = mix(c, pal(.98)*(.5 + .7*wide), line*.9); a = max(a, line*.95); }
+  // where it melted the glass is wet: small beads, and drops that run
+  float wet = m.g*(1. - on*.8); vec4 bd = cell_(p + 6.*vec2(noise(p/31., 0.), noise(p/27. + 9., 0.)), 10.5), b2 = cell_(p + 50., 5.); float br = (.5 + 2.7*bd.w*bd.w*bd.w)*step(.42, bd.z)*smoothstep(.25, .8, wet); vec2 bo = bd.xy*10.5; if (length(bo) > br && b2.z > .5){ bo = b2.xy*5.; br = (.35 + .6*b2.w)*smoothstep(.3, .8, wet); }
+  for (int i = 0; i < 12; i++) if (uDrop[i].z > .1){ vec2 o = p - uDrop[i].xy; o.y *= o.y > 0. ? .62 : 1.; if (dot(o, o) < uDrop[i].z*uDrop[i].z){ bo = o; br = uDrop[i].z; } }
+  if (br > .3){ float d = length(bo)/br, k = smoothstep(1. + px/br, 1. - px/br, d); vec2 n = bo/br; vec3 w = pal(clamp(.30 - .42*n.y + .25*wide, .05, 1.))*(.35 + .6*wide) + pal(1.)*smoothstep(.42, .1, length(n - vec2(-.32, .42)))*.9; c = mix(c, w, k); a = mix(a, .30 + .55*smoothstep(.45, 1., d) + .4*smoothstep(.42, .1, length(n - vec2(-.32, .42))), k); }
+  if (uHasMask > .5) a *= 1. - .90*smoothstep(.03, .45, soft(p).g)*uCalm;                              // and it stays thin behind words that must be read
+  a *= uFrom == 7 ? mask(p).r : inside_;
+  // icicles under the lower edge, when there is room for them
+  if (uBox.y > 7.){
+    float y = uBox.y + 3. - p.y, cw = clamp(uBox.y*.36, 8., 24.), best = -9., u = 0., i0 = floor((p.x - uBox.x)/cw), tipy = 1.; for (float j = -1.; j < 2.; j++){ float i = i0 + j; vec2 r = h22(vec2(i, 41. + floor(uSeed))); float x = uBox.x + (i + .5 + .5*(r.x - .5))*cw; if (x < uBox.x + uRadius*.6 + 2. || x > uBox.x + uBox.z - uRadius*.6 - 2.) continue;
+      float len = uBox.y*(.18 + .78*r.y*r.y)*smoothstep(0., 1., uFront*1.4 - .4*r.x), v = y/max(len, .5), w0 = cw*(.20 + .20*r.x), w = w0*pow(clamp(1. - v, 0., 1.), .72)*(1. + .10*sin(y*.55 + r.x*30.)) + step(v, 1.)*.35, d = w - abs(p.x - x); if (d > best && v < 1. && y > 0.){ best = d; u = (p.x - x)/max(w, .3); tipy = v; } }
+    float band = smoothstep(-.8, .8, (3.2 + 1.4*noise(vec2(p.x/9., 1.), 0.) - abs(y - 2.))/px)*smoothstep(0., .4, uFront)*step(uBox.x + uRadius*.5, p.x)*step(p.x, uBox.x + uBox.z - uRadius*.5), k = max(smoothstep(-.6, .6, best/px), band); u = best < 0. ? .25*noise(vec2(p.x/7., 3.), 0.) : clamp(u, -1., 1.);
+    if (k > .003){ float e = u*u; vec3 b = pal(clamp((.30 + .42*e + .14*noise(vec2(u*2., y/6.), 2.) + .20*wide)*(.70 + .30*uHeat), 0., 1.)) + pal(1.)*exp(-pow((u + .42)/.16, 2.))*.45; c = mix(c, b, k); a = max(a, k*(.55 + .40*e)); }
+  }
+  // the pane itself, when nothing else is behind: a dark night and a low light
+  float o = (1. - uOwn)*inside_; if (o > .003){ vec3 back = pal(.015) + pal(.13)*wide*.7 + (pal(.55)*lamp*lamp*.32 + pal(.90)*exp(-far*far/(uSun.z*uSun.z*.016))*.85)*uHeat*(1. - .5*a); back *= 1. - .25*shade; float k = max(a, o); c = mix(back, c, a); a = k; }
+  return vec4(c, a*smoothstep(0., .3, uBreath)*smoothstep(.02, .5, life));
 }`,
   };
 
@@ -4026,10 +4191,2186 @@ void main(){
     c.style.opacity = "1";
   }
 
+  /* ── The show ── */
+
+  // kind 0: a ball of sparks. 1: a ring around a small ball. 2: a palm with thick arms. 3: sparks that split in four.
+  // 4: words. 5: sparks that drip from words. 6: a rocket on its way up. 7: a sparkler that follows the pointer.
+  VERTS["show-sparks"] = () =>
+    HEAD.replace("in vec2 vUv; out vec4 phloOut;", "") +
+    `
+uniform int uKind, uCount, uStep; uniform float uBits, uShore, uFlip, uGust, uUpto[8];
+uniform vec4 uShell, uForm, uMore, uStart;         // shell: place, age, reach. form: time to rise, drag, weight, life. more: trail in s, radius, glitter, seed. start: where it set out, new colour, crackle
+uniform vec4 uWords[8], uPath[16], uCycle, uPart; uniform vec3 uInk, uInk2, uWordInk[8];      // cycle: time, length, delay from part to part, stands still. part: left end, width, how many
+out vec2 vD, vP; flat out vec4 vS; out vec4 vC;    // vD: across and along the trail in px. vS: radius of the core, length of the trail, halo, glitter
+vec2 mid, home, born, k1, k2; vec3 aim; float K, G, late = 1e3;
+float r1(int i, int k){ return h21(vec2(i, k*131 + 17) + uMore.w*vec2(7., 3.)); }
+vec2 r2(int i, int k){ return h22(vec2(i, k*131 + 71) + uMore.w*vec2(7., 3.)); }
+vec3 ball(float i, float n){ float y = 1. - 2.*(i + .5)/n, a = i*2.39996 + uMore.w*5.1, r = sqrt(max(1. - y*y, 0.)); return vec3(cos(a)*r, y, sin(a)*r); }
+vec2 path(float ago){ float x = clamp(ago*32., 0., 14.99); int j = int(x); return mix(uPath[j].xy, uPath[j + 1].xy, x - float(j)); }
+vec2 climb(float u){ return vec2(mix(uStart.x, mid.x, u) + sin(u*9. + uMore.w)*uShell.w*.012, mix(uStart.y, mid.y, 1. - (1. - u)*(1. - u))); }
+vec2 place(float t){                               // where the spark is, t seconds after it set out
+  float go = 1. - exp(-K*t); vec2 fall = vec2(uGust*t*.5, -G*(t - go/K)/K);
+  if (uKind == 3){ float s = .52, a = min(t, s), b = max(t - s, 0.); return mid + aim.xy*uShell.w*(1. - exp(-K*a) + .10*b) + born*uShell.w*.42*(1. - exp(-K*1.3*b)) + fall; }
+  if (uKind == 4){ float q = 1. - pow(1. - clamp(t/(.42 + .22*k1.y), 0., 1.), 3.), f = max(t - late, 0.); return mix(mid, home, q) + (1. - q)*q*vec2(-1., 1.)*(home - mid).yx*.35*(k2.x - .5) + vec2(uGust*f*.4 + (k1.x - .5)*30.*f, -G*.5*f*f); }
+  if (uKind == 5) return home + vec2((k1.x - .5)*26.*t, -G*.5*t*t - 6.*t);
+  if (uKind == 6) return aim.z < 0. ? climb(clamp(t/uForm.x, 0., 1.)) : born + aim.xy*t + vec2(0., -60.*t*t);
+  if (uKind == 7) return born + aim.xy*(1. - exp(-9.*t)) + vec2(0., -90.*t*t);
+  return mid + aim.xy*uShell.w*go + fall;
+}
+bool letter(int i, vec4 w){                        // a place in a letter, rather at its edge than in its middle
+  float best = -1.; for (int k = 0; k < 7; k++){ vec2 h = w.xy + w.zw*r2(i, 20 + k); if (textureLod(uMask, h/uSize, 0.).r < .5) continue; float e = 1. - abs(textureLod(uSoft, h/uSize, 0.).r - .62) + .6*r1(i, 40 + k); if (e > best){ best = e; home = h; } } return best > 0.;
+}
+void main(){
+  int i = gl_InstanceID*uStep; float n = float(uCount), t = uShell.z, tail = uMore.x, L = uForm.w, R = uMore.y, I = 1., halo = 0., glit = uMore.z, hot = .1; vec3 ink = uInk;
+  mid = uShell.xy; k1 = r2(i, 1); k2 = r2(i, 2); K = uForm.y; G = uForm.z;
+  if (uKind < 2){
+    if (uKind == 1 && i % 4 == 0){ aim = ball(float(i/4), n*.25 + 1.)*.34; ink = uInk2; }
+    else {
+      if (uKind == 1){ float a = TAU*float(i)/n, s = sin(uMore.w*2.3), q = cos(uMore.w*2.3); vec2 e = vec2(cos(a), sin(a)*.34); aim = vec3(e.x*q - e.y*s, e.x*s + e.y*q, sin(a)*.94)*1.04; }
+      else aim = ball(float(i), n)*(.90 + .20*k1.x)*(k2.y > .86 ? .55 + .4*k1.x : 1.);
+      ink = mix(uInk, uInk2, uStart.z*smoothstep(.42, .56, t/L + .10*k1.y));
+    }
+    aim.xy *= 1. + .16*aim.z; I = 1. + .35*aim.z;
+  } else if (uKind == 2){
+    aim = ball(float(i % 11), 11.); aim.y = aim.y*.75 + .30; aim.xy += (k1 - .5)*.10; aim *= .55 + .50*k2.x; aim.xy *= 1. + .2*aim.z; I = .8 + .6*k2.x; R *= .8 + .5*k2.x;
+  } else if (uKind == 3){
+    int m = i/4; float a = PI*.5*float(i % 4) + r1(m, 5)*TAU; aim = ball(float(m), n*.25); born = vec2(cos(a), sin(a))*(.8 + .4*r1(m, 6)); I = t < .52 ? .42 : 1.15; if (t > .52) ink = uInk2;
+  } else if (uKind < 6){                           // words are filled part by part, and half of the sparks stay while the other half is renewed
+    int j = 0; for (int k = 0; k < 7; k++) if (float(i) >= uUpto[k]) j = k + 1;
+    bool ok = letter(i, uWords[j]), still = uCycle.w > .5; ink = uWordInk[j]; float part = floor(clamp((home.x - uPart.x)/uPart.y + (k2.y - .5)*.45, 0., uPart.z - 1.)), T = uCycle.y, now = uCycle.x - part*uCycle.z;
+    if (uKind == 4){
+      bool odd = (i & 1) == 1, early = odd && now < T*.5; float set = odd && !early ? T*.5 : 0., cyc = floor((now - set)/T), gather = clamp(uFill*1.4 - .4*k2.x, 0., 1.);
+      t = now - set - cyc*T; L = early ? T*.5 : T; late = L - 1.05 + .55*k1.x; ok = ok && now >= 0.; if (still){ ok = letter(i, uWords[j]) && k1.y < .55; t = 2.; late = L = 1e3; }
+      mid = vec2(uPart.x + uPart.y*(part + .5), uWords[j].y + uWords[j].w*(.5 + .25*sin(cyc*2.4 + part*1.7)));
+      vec2 d = home - uPtr.xy; float l = length(d), z = max(uPtr.z*.5, 1.); home += d/max(l, 1.)*uPtr.w*z*.35*exp(-l*l/(z*z)); home = mix(mid, home, 1. - pow(1. - gather, 3.));
+      float q = pow(k1.x, 7.), g = step(.985, k1.x); R *= .45 + .34*q + .42*g; I = gather*(.40 + 1.5*q + 1.4*g)*(still ? .72 : .72 + .28*sin(uT*(9. + 9.*k2.y) + k2.x*50.))*smoothstep(L, L - .5, t); halo = .7*g + .35*smoothstep(.5, .1, t); hot = .06 + .55*q + .5*g; tail = t < .7 ? .10 : t > late ? .16 : 0.;
+    } else {
+      float x = uT*(.55 + .5*k2.y) + k2.x; k1 = r2(i + int(mod(floor(x), 512.))*977, 1); t = fract(x)*1.15; ok = ok && !still && k1.y < uMore.z && now > .6; I = .9*(1. - t/1.15)*smoothstep(.7, 1., uFill); tail = .06; glit = 0.;
+    }
+    if (!ok) I = 0.;
+  } else if (uKind == 6){                          // the rocket, and what falls out of its tail
+    if (i == 0){ aim = vec3(0., 0., -1.); I = 1.5*smoothstep(1., .86, t/uForm.x); halo = .9; tail = .20; hot = .6; }
+    else { float e = uForm.x*pow(float(i)/n, .85), life = .30 + .55*k2.x; t -= e; born = climb(e/uForm.x); aim = vec3((k1 - .5)*46., 1.); I = t < 0. || t > life ? 0. : .8*(1. - t/life); R *= .72; tail = .05; }
+  } else {                                         // the sparkler: straight needles that shoot out, some with a fork at the end
+    float life = .16 + .20*k2.x, x = uT*(1.6 + 1.2*k2.y) + k1.x*7.; int id = i + int(mod(floor(x), 512.))*977; k1 = r2(id, 1); vec2 k3 = r2(id, 3); t = fract(x)*life*1.25;
+    float a = TAU*k1.x, far = uShell.w*(.35 + .9*k1.y*k1.y), on = uPath[int(clamp(t*32., 0., 15.))].w; born = path(t) + (k3 - .5)*3.; aim = vec3(vec2(cos(a), sin(a))*far, 0.); I = t > life ? 0. : on*uPtr.w*1.5*(1. - t/life);
+    if (i % 3 == 0 && t > life*.45){ a += (k3.x - .5)*1.7; born = place(life*.45); aim.xy = vec2(cos(a), sin(a))*far*.45; t -= life*.45; }
+    tail = .05; hot = .30; halo = i % 7 == 0 ? .6 : 0.;
+  }
+  if (uKind < 4){                                  // a shell flashes white, burns in its colour, and goes out spark by spark
+    float x = t/(L*(.72 + .42*k2.x)); hot = mix(1., .03, smoothstep(0., .20, t)); halo = .55*smoothstep(.30, .02, t) + (i % 7 == 0 ? .25 : 0.);
+    I *= x > 1. ? 0. : mix(uKind == 1 ? 1.1 : 1.9, 1., smoothstep(0., .16, t))*(.25 + .75*smoothstep(0., .07, t))*(1. - smoothstep(.55, 1., x))*mix(1., step(.52, h21(vec2(floor(uT*17. + k1.y*9.), i)))*1.9, smoothstep(.50, .78, x)*uStart.w);      // some crackle at the end
+  }
+  float s = float(gl_VertexID >> 1)/uBits, now = max(t - tail*s, 0.); vec2 A = place(t), B = place(max(t - tail, 0.)), P = s < .001 ? A : place(now), q = place(now + .004) - place(max(now - .004, 0.));
+  if (dot(q, q) < 1e-6) q = A - B; float l = length(q), len = length(A - B), r = max(R, .62*uPx); vec2 d = l > 1e-4 ? q/l : vec2(0., 1.);
+  I *= R*R/(r*r)/(1. + .0135*len/r)*smoothstep(0., .3, uBreath)*(.25 + .75*uHeat);
+  if (uPixel > 1.5){ P = (floor(P/uPx) + .5)*uPx; halo = 0.; r = uPx; I *= 2.; }
+  bool dead = I < .004; float W = r*(halo > .01 ? 7.4 : 2.7), side = float(gl_VertexID & 1)*2. - 1., cap = s < .001 ? W : s > .999 ? -W : 0.;
+  if (uHasMask > .5) I *= 1. - .85*textureLod(uSoft, clamp(P/uSize, 0., 1.), 0.).g*uCalm;
+  if (uFlip > 0.){ float deep = P.y - uShore; if (deep < 0.) I = 0.; if (uStep > 1) I *= 2.2; float k = uFlip; P.y = uShore - max(deep, 0.)*k; d = normalize(vec2(d.x, -d.y*k) + vec2(0., 1e-4)); I *= .62*exp(-deep/max(uBox.w, 1.)*.5); }
+  else if (uShore > 0.) I *= smoothstep(uShore - 2., uShore + 2., P.y);
+  vP = P + d*cap + vec2(-d.y, d.x)*side*W; vD = vec2(side*W, s*len - cap); vS = vec4(r, len, halo, glit); vC = vec4(mix(ink, vec3(1.), hot), I);
+  gl_Position = dead ? vec4(2., 2., 0., 1.) : vec4(vP/uSize*2. - 1., 0., 1.);
+}`;
+  SOURCES["show-sparks"] = () =>
+    HEAD.replace(
+      "in vec2 vUv;",
+      "in vec2 vD, vP; flat in vec4 vS; in vec4 vC;",
+    ) +
+    SHOW +
+    `
+uniform float uFlip;
+void main(){
+  float u = vD.y < 0. ? -vD.y : max(vD.y - vS.y, 0.), d = (u*u + vD.x*vD.x)/(vS.x*vS.x), x = vS.y > vS.x ? clamp(vD.y/vS.y, 0., 1.) : 0., tail = pow(1. - x, 1.5);
+  if (vS.w > .01 && vS.y > 9.) { float g = h21(vec2(floor(vD.y/1.5) + floor(uT*11.)*7., floor(vD.x/1.2) + floor(vS.y*3.))); tail *= mix(1., .12 + 2.6*g*g*g, vS.w*smoothstep(.02, .22, x)); }      // trails of burning charcoal glitter
+  float core = uPixel > 1.5 ? step(d, .26)*step(.3, tail) : exp(-d*.9)*tail, halo = vS.z*.30*exp(-.92*sqrt(d))*smoothstep(1., .5, d/54.)*(1. - x);
+  vec3 c = (mix(vC.rgb, vec3(1.), uPixel > 1.5 ? 0. : .30*(1. - x)*(1. - x)*exp(-d*2.))*core*1.7 + vC.rgb*halo)*vC.a*open(vP);
+  if (uFlip > 0.){ float far = uShore - vP.y; c *= smoothstep(-.35, .55, noise(vec2(vP.x/(26. + far*.9), far/(1.6 + far*.055)), uT*.9) + .3*noise(vec2(vP.x/7., far*.5), uT*1.4)); }
+  c = 1. - exp(-c*1.6); c = mix(c*12.92, 1.055*pow(max(c, 1e-5), vec3(1./2.4)) - .055, step(.0031308, c));
+  if (uColors > 1.){ float k = max(floor(pow(uColors, 1./3.) + .5), 2.) - 1.; c = floor(c*k + .5)/k; }
+  phloOut = vec4(c, max(c.r, max(c.g, c.b)));
+}`;
+
+  const SHOWS = {
+    gala: [
+      "gold",
+      "strontium",
+      "silver",
+      "copper",
+      "sodium",
+      "boron",
+      "indium",
+      "potassium",
+    ],
+    zen: ["#e6eff5", "#ff231d", "#35d6ea"],
+  }; // what real shells are coloured with, and silver, seal red and cold light
+  const hues = (t) => {
+    if (SHOWS[t]) return SHOWS[t];
+    const l = splitTop(t);
+    return l.length > 1 && !/%/.test(t) ? l : null;
+  }; // a list of palettes or colours: every shell takes one
+  const SHELLS = [
+    // odds, kind, how many sparks, drag, weight, trail in s, life in s, glitter
+    [5, 0, 1, 3, 0.3, 0.13, 1.75, 0],
+    [4, 0, 0.85, 2.5, 0.34, 0.5, 2.2, 0.5],
+    [2.4, 0, 0.5, 2, 0.44, 1.3, 3.5, 1],
+    [2, 1, 0.8, 3, 0.3, 0.16, 1.8, 0],
+    [1.6, 2, 0.7, 2, 0.5, 0.75, 2.4, 0.8],
+    [1.8, 3, 0.8, 2.7, 0.36, 0.22, 1.9, 0],
+  ];
+  const WILLOW = 2;
+  function tapped(sim, b) {
+    // where a new tap or click landed, 0..1 from the top left. Enter on a button counts as its middle
+    const p = pointer.tap;
+    if (p === sim.tap) return null;
+    sim.tap = p;
+    if (!p || !(b.P.touch > 0) || b.still) return null;
+    if (p.keys) return b.host.contains(p.on) ? [0.5, 0.5] : null;
+    const r = b.host.getBoundingClientRect(),
+      x = (p.x - r.left) / (r.width || 1),
+      y = (p.y - r.top) / (r.height || 1);
+    return x > 0 && y > 0 && x < 1 && y < 1 ? [x, y] : null;
+  }
+  const bare = (b) =>
+    !b.under &&
+    b.layer !== "front" &&
+    b.from !== FROM.text &&
+    CLEAR.test(b.cs.backgroundColor) &&
+    b.cs.backgroundImage === "none"; // nothing behind the effect, so it brings its own
+
+  class ShowSim {
+    constructor() {
+      this.shells = [];
+      this.puffs = [];
+      this.lamps = [];
+      this.wait = 0.15;
+      this.wt = -0.95;
+      this.wind = 0;
+      this.gust = 0;
+      this.tap = pointer.tap;
+      this.seen = new WeakSet();
+      this.path = new Float32Array(64);
+      this.beat = 0;
+      this.ramps = new Map();
+    }
+    ink(spec, x) {
+      // a colour from a palette at full strength
+      let r = this.ramps.get(spec);
+      if (!r)
+        this.ramps.set(
+          spec,
+          (r =
+            PALETTES[spec] || /%|,|\dk$/i.test(spec) ? ramp(spec) : rgb(spec)),
+        );
+      const i = Math.round(clamp(x, 0, 1) * 255) * 4,
+        c = [0, 1, 2].map((k) => toLin(r.length === 3 ? r[k] : r[i + k] / 255)),
+        top = Math.max(...c, 0.02);
+      return c.map((v) => v / top);
+    }
+    pure(n) {
+      return this.ink(n, n === "silver" ? 0.8 : 0.66);
+    }
+    inks(b, r) {
+      const m = hues(b.palText),
+        one = (q, u) =>
+          m
+            ? this.pure(m[Math.floor(q * m.length)])
+            : this.ink(b.palText, [0.46, 0.62, 0.74, 0.86][Math.floor(u * 4)]);
+      return [one(r(), r()), one(r(), r())];
+    }
+    tail(b) {
+      const m = hues(b.palText);
+      return m ? this.pure(m[0]) : this.ink(b.palText, 0.8);
+    } // rockets and the sparkler
+    launch(b, x, y, o = {}) {
+      // x and y: where it opens, in px from the bottom left of the canvas
+      const r = o.r || this.r,
+        P = b.P,
+        [bt, , bb, bl] = b.bleed,
+        f = b.from;
+      let pick = r() * SHELLS.reduce((a, s) => a + s[0], 0),
+        k = 0;
+      while ((pick -= SHELLS[k][0]) > 0 && k < SHELLS.length - 1) k++;
+      if (o.k !== undefined) k = o.k;
+      let [, kind, many, drag, weight, tail, life, glitter] = SHELLS[k];
+      const room =
+          bt > b.h * 0.6
+            ? Math.min(bt * 1.15, b.W * 0.8)
+            : Math.min(b.w, b.h * 1.4),
+        R =
+          clamp(room * (kind === 0 && k === WILLOW ? 0.34 : 0.29), 20, 270) *
+          P.scale *
+          (0.72 + 0.5 * r()) *
+          (o.power || 1),
+        [ink, ink2] = this.inks(b, r),
+        up = bt > b.h * 0.6;
+      if (!up) {
+        const low = Math.max(this.shore, bb),
+          top = bb + b.h + bt * 0.6;
+        y = clamp(
+          y,
+          Math.min(low + R * 0.55, (low + top) / 2),
+          Math.max(top - R * 0.78, (low + top) / 2),
+        );
+      }
+      const side = f === 4 ? Math.floor(r() * 4) : f,
+        base = this.shore > 0 ? this.shore : bb + (up ? b.h * 0.7 : -4),
+        x0 =
+          side === 2
+            ? bl
+            : side === 3
+              ? bl + b.w
+              : f === 5
+                ? bl + b.w / 2
+                : clamp(x + (r() - 0.5) * b.w * 0.16, bl + 6, bl + b.w - 6),
+        y0 =
+          side === 1
+            ? bb + b.h
+            : side === 2 || side === 3
+              ? lerp(base, y, 0.5 * r())
+              : f === 5
+                ? bb + b.h / 2
+                : base;
+      const rise =
+          f === 6
+            ? 0
+            : clamp(0.42 + Math.hypot(x - x0, y - y0) / 820, 0.42, 1.2) *
+              (o.quick ? 0.62 : 1),
+        gold =
+          k === WILLOW && b.palText === "gala"
+            ? this.ink(r() < 0.7 ? "gold" : "silver", 0.72)
+            : null;
+      this.shells.push({
+        x,
+        y,
+        x0,
+        y0,
+        rise,
+        age: -rise,
+        R,
+        kind,
+        n: clamp(Math.round(R * 1.15 * many + 24), 26, 270) & ~3,
+        drag,
+        weight: weight * R,
+        tail,
+        life,
+        glit: glitter * Math.min(P.sparks, 1),
+        seed: Math.floor(r() * 997),
+        ink: gold || ink,
+        ink2: gold ? gold : ink2,
+        turn: r() < 0.35 ? 1 : 0,
+        crack: r() < 0.32 * P.sparks || (kind === 2 && P.sparks > 0) ? 1 : 0,
+        power: o.dim || 1,
+      });
+      if (this.shells.length > 14) this.shells.shift();
+    }
+    sky(b, r) {
+      // a good place to open: high up, and beside the words if there are any
+      const [bt, , bb, bl] = b.bleed,
+        W = this.words,
+        low = Math.max(this.shore, bb),
+        high = bb + b.h;
+      if (bt > b.h * 0.6)
+        return [bl + b.w * (0.1 + 0.8 * r()), high + bt * (0.25 + 0.5 * r())];
+      let x = bl + b.w * (0.1 + 0.8 * r()),
+        y = low + (high - low) * (0.46 + 0.44 * r());
+      if (W.length) {
+        const top = Math.max(...W.map((w) => w[1] + w[3]));
+        if (high - top > b.h * 0.16)
+          y = top + (high - top) * (0.25 + 0.6 * r());
+      }
+      return [x, y];
+    }
+    centre(p, n) {
+      const w = this.words,
+        x = this.part[0] + this.part[1] * (p + 0.5),
+        i = w.find((w) => x >= w[0] && x <= w[0] + w[2]) || w[0];
+      return [
+        x,
+        i[1] + i[3] * (0.5 + 0.25 * Math.sin(n * 2.4 + p * 1.7)),
+        w.indexOf(i),
+      ];
+    }
+    step(b, dt) {
+      if (!use("show-sparks")) return false;
+      const P = b.P,
+        still = b.still,
+        r = (this.r = this.r || rng(Math.floor(P.seed) * 13 + b.id * 7 + 3)),
+        v = b.vit.ptr,
+        [bt, br, bb, bl] = b.bleed;
+      b.plain = bare(b);
+      this.shore =
+        b.finish === 1 ? bb + b.h * clamp(0.24 * P.depth, 0, 0.6) : -1;
+      this.flat =
+        this.shore > 0
+          ? clamp(((this.shore - bb) / (b.h + bb - this.shore)) * 1.04, 0.05, 1)
+          : 0;
+      const fuel = b.mask
+          ? b.mask.items
+              .filter((i) => i.role === "fuel" && (i.glyphs || i.art))
+              .slice(0, 8)
+          : [],
+        was = this.words ? this.words.length : 0;
+      this.words = fuel.map((i) => [
+        i.at[0],
+        b.H - i.at[1] - i.at[3],
+        i.at[2],
+        i.at[3],
+      ]);
+      if (fuel.length) {
+        const L = Math.min(...this.words.map((w) => w[0])),
+          R = Math.max(...this.words.map((w) => w[0] + w[2])),
+          H = Math.max(...this.words.map((w) => w[3])),
+          n = clamp(Math.round((R - L) / Math.max(H * 0.8, 60)), 1, 6);
+        this.part = [L, (R - L) / n, n];
+        if (!was) this.wt = -0.95;
+        const m = hues(b.palText),
+          at = [0.86, 0.46, 0.62, 0.74];
+        this.wordInk = fuel.map((_, i) =>
+          m ? this.pure(m[i % m.length]) : this.ink(b.palText, at[i % 4]),
+        );
+      }
+      // the show: rockets of its own, more with more heat, and none with --phlo-spread at 0
+      if (still) {
+        // one moment of the show, with the words left clear
+        const W = this.words,
+          pose = [b.W, b.H, ...W.map((w) => w.map(Math.round))].join();
+        if (pose !== this.posed) {
+          this.posed = pose;
+          this.shells = [];
+          this.puffs = [];
+          const s = rng(Math.floor(P.seed) + 9),
+            high = bb + b.h,
+            low = Math.max(this.shore, bb),
+            top = W.length ? Math.max(...W.map((w) => w[1] + w[3])) : low,
+            from = high - top > b.h * 0.12 ? top : low;
+          for (const [x, y, k, age] of W.length
+            ? [
+                [0.12, 0.62, 1, 0.62],
+                [0.89, 0.74, 2, 1.15],
+                [0.5, 0.84, 3, 0.9],
+                [0.68, 0.5, 0, 0.42],
+              ]
+            : [
+                [0.24, 0.74, 1, 0.62],
+                [0.7, 0.82, 2, 1.25],
+                [0.88, 0.6, 0, 0.48],
+                [0.47, 0.9, 3, 0.95],
+              ]) {
+            this.launch(
+              b,
+              bl + b.w * x,
+              bt > b.h * 0.6
+                ? high + bt * (0.2 + 0.5 * y)
+                : from + (high - from) * y,
+              { r: s, k, dim: W.length ? 0.6 : 1 },
+            );
+            this.shells[this.shells.length - 1].age = age;
+          }
+        }
+      } else {
+        this.posed = "";
+        this.wt += dt;
+        this.gust =
+          26 * Math.sin(b.t * 0.13) +
+          14 * Math.sin(b.t * 0.31 + 2) +
+          (tilt.on && P.touch ? tilt.x * 90 : 0);
+        this.wind += this.gust * dt * 0.6;
+        const spread = P.spread * P.heat;
+        if (spread > 0.02 && dt) {
+          this.wait -= dt * spread;
+          if (this.wait <= 0) {
+            const n = r() < 0.16 && b.w > 420 ? 3 : 1,
+              [x, y] = this.sky(b, r);
+            for (let i = 0; i < n; i++)
+              this.launch(
+                b,
+                n > 1
+                  ? clamp(x + (i - 1) * b.w * 0.2, bl + 10, bl + b.w - 10)
+                  : x,
+                y,
+                { dim: fuel.length ? 0.62 : 1 },
+              );
+            this.wait =
+              (fuel.length ? 1.9 : 1.15) * (0.5 + r()) * (n > 1 ? 1.6 : 1);
+          }
+        }
+        const hit = tapped(this, b),
+          up = bt > b.h * 0.6,
+          go = (x, y, power) => {
+            const px = bl + x * b.w,
+              py = bb + (1 - y) * b.h;
+            if (up)
+              this.launch(
+                b,
+                lerp(px, bl + b.w / 2, 0.5) + (r() - 0.5) * b.W * 0.52,
+                bb + b.h + bt * (0.36 + 0.3 * r()),
+                { quick: true, power },
+              );
+            else
+              this.launch(b, px, Math.max(py, this.shore + 12), {
+                quick: true,
+                power,
+              });
+          };
+        if (hit) go(hit[0], hit[1], 1.1);
+        for (const q of b.vit.flares)
+          if (!this.seen.has(q)) {
+            this.seen.add(q);
+            go(q.x, q.y, clamp(0.6 + q.power * 0.4, 0.5, 1.8));
+          }
+        for (const s of this.shells) {
+          const old = s.age;
+          s.age += dt;
+          if (old < 0 && s.age >= 0)
+            this.puffs.push({
+              x: s.x,
+              y: s.y,
+              z: s.R * 0.62,
+              w: 0.85 * s.power,
+              age: 0,
+            });
+        }
+        this.shells = this.shells.filter((s) => s.age < s.life * 1.15);
+        for (const p of this.puffs) {
+          p.age += dt;
+          p.x += this.gust * dt * 0.6;
+          p.y += 3 * dt;
+          p.z += (26 / (1 + p.age)) * dt * 1.6;
+        }
+        this.puffs = this.puffs.filter((p) => p.age < 9).slice(-8);
+        // where the pointer has been during the last half second: the sparkler leaves its needles there
+        this.beat += Math.min(b.dt || 0, 0.1) * 32;
+        while (this.beat >= 1) {
+          this.beat--;
+          this.path.copyWithin(4, 0, 60);
+        }
+        this.path.set([v.x, v.y, 0, v.power > 0.03 ? 1 : 0], 0);
+      }
+      this.light(b);
+      return true;
+    }
+    bursts(b) {
+      // words: what opens where, and which rocket is on its way
+      const out = [],
+        T = 7.4,
+        wait = 0.16;
+      this.cycle = [this.wt, T, wait, b.still ? 1 : 0];
+      if (!this.words.length || b.still) return out;
+      for (let p = 0; p < this.part[2]; p++)
+        for (const h of [0, 0.5]) {
+          const now = this.wt - p * wait - h * T,
+            n = Math.floor(now / T),
+            since = now - n * T,
+            left = T - since;
+          if (now >= 0 && since < 2) out.push({ p, n, age: since });
+          if (left < 0.85 && now + left >= 0)
+            out.push({ p, n: n + 1, age: -left });
+        }
+      return out;
+    }
+    light(b) {
+      // the six brightest bursts light the smoke, the water and the edges
+      const l = [];
+      for (const s of this.shells)
+        if (s.age >= 0)
+          l.push([
+            s.x,
+            s.y - s.weight * 0.12 * s.age,
+            s.R * 1.9,
+            (b.still
+              ? 0.34
+              : Math.min(s.age / 0.08, 1) * Math.exp(-s.age * 2.1)) * s.power,
+            s.ink,
+          ]);
+      this.now = this.bursts(b);
+      for (const s of this.now)
+        if (s.age >= 0) {
+          const [x, y, i] = this.centre(s.p, s.n);
+          l.push([
+            x,
+            y,
+            Math.max(this.words[i][3], this.part[1]) * 0.9,
+            Math.min(s.age / 0.08, 1) * Math.exp(-s.age * 2.3) * 0.8,
+            this.wordInk[i],
+          ]);
+        }
+      const v = b.vit.ptr;
+      if (v.power > 0.03 && !b.still)
+        l.push([
+          v.x,
+          v.y,
+          46,
+          0.3 * Math.min(v.power, 1) * (0.8 + 0.2 * Math.sin(b.t * 31)),
+          this.tail(b),
+        ]);
+      this.lamps = l.sort((a, b) => b[3] - a[3]).slice(0, 6);
+    }
+    common(b) {
+      f1("uShore", this.shore);
+      f1("uFlat", Math.max(this.flat, 0.05));
+      f1("uGust", this.gust);
+      const w = new Float32Array(32),
+        k = new Float32Array(24);
+      this.words.forEach((r, i) => {
+        w.set(r, i * 4);
+        k.set(this.wordInk[i], i * 3);
+      });
+      let u = at("uWords[0]");
+      if (u) gl.uniform4fv(u, w);
+      u = at("uWordInk[0]");
+      if (u) gl.uniform3fv(u, k);
+    }
+    bind(b) {
+      this.common(b);
+      f1("uOwn", b.plain ? 0 : 1);
+      f1("uWind", this.wind);
+      const l = new Float32Array(24),
+        t = new Float32Array(18),
+        p = new Float32Array(32);
+      this.lamps.forEach((s, i) => {
+        l.set(s.slice(0, 4), i * 4);
+        t.set(s[4], i * 3);
+      });
+      this.puffs.forEach((s, i) =>
+        p.set(
+          [
+            s.x,
+            s.y,
+            s.z,
+            s.w * Math.min(s.age / 0.4, 1) * Math.exp(-s.age / 3.4),
+          ],
+          i * 4,
+        ),
+      );
+      gl.uniform4fv(at("uLamp[0]"), l);
+      gl.uniform3fv(at("uTint[0]"), t);
+      gl.uniform4fv(at("uPuff[0]"), p);
+    }
+    over(b, x, y) {
+      if (!use("show-sparks")) return;
+      const P = b.P,
+        small = clamp(
+          Math.min(b.w, Math.max(b.h, b.bleed[0])) / 420,
+          0.55,
+          1.25,
+        );
+      b.uniforms(b.t);
+      this.common(b);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(
+        gl.ONE,
+        gl.ONE_MINUS_SRC_COLOR,
+        gl.ONE,
+        gl.ONE_MINUS_SRC_ALPHA,
+      );
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(x, y, b.pw, b.ph);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(x, y, b.pw, b.ph);
+      const draw = (
+          kind,
+          n,
+          bits,
+          shell,
+          form,
+          more,
+          start,
+          a,
+          c,
+          step = 1,
+        ) => {
+          i1("uKind", kind);
+          i1("uCount", n);
+          i1("uStep", step);
+          f1("uBits", bits);
+          f4("uShell", ...shell);
+          f4("uForm", ...form);
+          f4("uMore", ...more);
+          f4("uStart", ...start);
+          f3("uInk", ...a);
+          f3("uInk2", ...c);
+          if (n > 0)
+            gl.drawArraysInstanced(
+              gl.TRIANGLE_STRIP,
+              0,
+              2 * bits + 2,
+              Math.ceil(n / step),
+            );
+        },
+        none = [0, 0, 0],
+        warm = this.tail(b);
+      for (const flip of this.shore > 0 ? [1, 0] : [0]) {
+        f1("uFlip", flip ? this.flat : 0);
+        for (const s of this.shells) {
+          const start = [s.x0, s.y0, s.turn, s.crack],
+            q = s.power;
+          if (s.age < 0) {
+            draw(
+              6,
+              1 + Math.round(22 * Math.min(P.sparks, 2)),
+              4,
+              [s.x, s.y, s.rise + s.age, s.R],
+              [s.rise, 1, 0, 9],
+              [0.2, 1.25 * small, 0, s.seed],
+              start,
+              warm,
+              warm,
+            );
+            continue;
+          }
+          draw(
+            s.kind,
+            s.n,
+            s.tail > 0.3 ? 12 : 4,
+            [s.x, s.y, s.age, s.R],
+            [s.rise, s.drag, s.weight * s.drag * 0.9, s.life],
+            [
+              s.tail,
+              clamp(s.R * 0.0082, 0.75, 1.7) * (0.6 + 0.4 * q),
+              s.glit,
+              s.seed,
+            ],
+            start,
+            s.ink,
+            s.ink2,
+          );
+        }
+        if (this.words.length) {
+          const big = b.mask.big || 40,
+            size = clamp(big * 0.017, 1.05, 2.9),
+            area = this.words.map(
+              (w) =>
+                (w[2] * w[3] * lerp(0.2, 0.4, clamp((big - 50) / 190, 0, 1))) /
+                (size * size),
+            ),
+            less = Math.min(1, 15000 / (area.reduce((a, b) => a + b, 0) || 1)),
+            upto = new Float32Array(8).fill(1e9);
+          let n = 0;
+          area.forEach((a, j) => (upto[j] = n += Math.round(a * less)));
+          gl.uniform1fv(at("uUpto[0]"), upto);
+          f4("uCycle", ...this.cycle);
+          f4("uPart", ...this.part, 0);
+          for (const s of this.now)
+            if (s.age < 0) {
+              const [cx, cy] = this.centre(s.p, s.n),
+                low = this.shore > 0 ? this.shore : b.bleed[2] - 4;
+              draw(
+                6,
+                1 + Math.round(16 * Math.min(P.sparks, 2)),
+                4,
+                [cx, cy, 0.85 + s.age, 40],
+                [0.85, 1, 0, 9],
+                [0.2, 1.2 * small, 0, s.p + 3],
+                [cx + (s.p % 2 ? 1 : -1) * 14, Math.min(low, cy - 30), 0, 0],
+                warm,
+                warm,
+              );
+            }
+          draw(
+            4,
+            n,
+            1,
+            [0, 0, 0, 40],
+            [0, 1, 420, 9],
+            [0, size, 0, 0],
+            [0, 0, 0, 0],
+            none,
+            none,
+            flip ? 3 : 1,
+          );
+          if (P.sparks > 0 && !b.still)
+            draw(
+              5,
+              Math.min(Math.round(n * 0.1), 900),
+              2,
+              [0, 0, 0, 40],
+              [0, 1, 150, 9],
+              [0, size * 0.62, Math.min(0.35 * P.sparks, 1), 5],
+              [0, 0, 0, 0],
+              none,
+              none,
+            );
+        }
+        if (!flip && b.vit.ptr.power > 0.03 && !b.still) {
+          const u = at("uPath[0]");
+          if (u) gl.uniform4fv(u, this.path);
+          draw(
+            7,
+            Math.round(170 * Math.min(P.touch, 2)),
+            1,
+            [0, 0, 0, clamp(Math.min(b.w, b.h) * 0.15, 16, 62)],
+            [0, 9, 0, 9],
+            [0.05, 1.05 * small, 0, 1],
+            [0, 0, 0, 0],
+            warm,
+            warm,
+          );
+        }
+      }
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+    }
+    free() {}
+  }
+  SIMS.show = ShowSim;
+
+  /* ── Falling and settled snow ── */
+
+  const SHEET = 256; // small tables of numbers travel to the shaders as textures this wide
+  function table(t, data, rows) {
+    // four numbers per place, read with texelFetch
+    if (!t.tex) {
+      t.tex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, t.tex);
+      filter(gl.NEAREST);
+      t.rows = 0;
+    } else {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    }
+    if (t.rows !== rows) {
+      t.rows = rows;
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA32F,
+        SHEET,
+        rows,
+        0,
+        gl.RGBA,
+        gl.FLOAT,
+        data,
+      );
+    } else
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        SHEET,
+        rows,
+        gl.RGBA,
+        gl.FLOAT,
+        data,
+      );
+  }
+  const CELL = `vec4 cell(sampler2D t, int i){ return texelFetch(t, ivec2(i & ${SHEET - 1}, i >> 8), 0); }\n`;
+
+  VERTS["snow-flakes"] = () =>
+    HEAD.replace("in vec2 vUv; out vec4 phloOut;", "") +
+    CELL +
+    `
+uniform sampler2D uAir, uBits; uniform vec4 uFall, uGrid; uniform vec2 uFlake; uniform float uLayer; uniform int uLoose;      // fall: how far they have fallen and drifted, in heights and widths, wind, how much is loose. grid: size of the wind field
+out vec2 vD, vP; flat out vec4 vS, vK;             // vS: radius, blur, crystal, seed. vK: light, cover, turn, squash
+vec2 blown(vec2 p){                                // how far the wind has carried what is here
+  vec2 g = clamp((p - uBox.xy)/uBox.zw, 0., 1.)*(uGrid.xy - 1.), i = floor(g), f = g - i; int w = int(uGrid.x), n = int(i.y)*w + int(i.x), r = i.x < uGrid.x - 1. ? 1 : 0, u = i.y < uGrid.y - 1. ? w : 0;
+  return mix(mix(cell(uAir, n).xy, cell(uAir, n + r).xy, f.x), mix(cell(uAir, n + u).xy, cell(uAir, n + u + r).xy, f.x), f.y);
+}
+void main(){
+  int i = gl_InstanceID; vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1)*2. - 1., a; float R, soft_ = 1., star = 0., light = 1., cover, turn_ = 0., flat_ = 1.;
+  if (uLoose > 0){                                 // powder, lumps and drops, worked out in script
+    vec4 A = cell(uBits, i*2), B = cell(uBits, i*2 + 1); a = A.xy; R = A.z; cover = A.w; soft_ = B.x; light = B.y; flat_ = B.z;
+  } else {
+    vec2 h = h22(vec2(i, 17.) + floor(uSeed)*vec2(7., 3.)), k = h22(vec2(i, 53.) + floor(uSeed)*vec2(7., 3.)); float z = uLayer < .5 ? h.x : uLayer < 1.5 ? h.x*.80 : .80 + .20*h.x, go = floor(mix(16., 64., z*z) + .5)/64.;
+    float along = uFall.x*go + h.y, id = mod(floor(along), 4.); vec2 s = h22(vec2(i, 91. + id)); vec2 m = vec2(26.), span = uBox.zw + 2.*m;
+    a = uBox.xy - m + vec2(fract(s.x + uFall.y*go), 1. - fract(along))*span; float w = uT*(.7 + .9*k.x) + k.y*40.; a.x += (sin(w) + .5*sin(w*1.7 + 2.))*(3. + 13.*z)*uScale; a += blown(a)*(.35 + .85*z);
+    R = mix(.55, 2.3, z*z)*(.7 + .6*k.x); cover = mix(.30, .92, z); light = mix(.52, .98, z);
+    if (z > .90 && k.y > .80){ R = 3.4 + 6.*k.x*k.x; star = 1.; soft_ = .22; cover = .50 + .34*k.x; turn_ = uT*(.5*k.x - .25)*2. + k.y*6.; flat_ = .45 + .55*abs(cos(uT*(.4 + .5*k.x) + k.y*20.)); }      // a few are near enough to show what they are
+    else if (z > .965){ R = 6. + 9.*k.x; soft_ = 1.6; cover = .17; }
+    else if (z > .90){ R = 1.7 + 1.6*k.x; soft_ = 1.; }                                 // and a few are too near to be sharp
+    R *= uScale*uFlake.x; if (uHasMask > .5) cover *= 1. - .85*textureLod(uSoft, clamp(a/uSize, 0., 1.), 0.).g*uCalm;
+    vec2 e = max(max(uBox.xy - a, a - uBox.xy - uBox.zw), 0.)/max(max(uBox.xy, uSize - uBox.xy - uBox.zw), 1.); if (uSize.x > uBox.z || uSize.y > uBox.w) cover *= smoothstep(1., .5, length(e));
+    cover *= smoothstep(.02, .5, lifeAt(a))*uFlake.y;
+  }
+  float r = max(R, .62*uPx); cover *= min(1., R*R/(r*r)*1.3); if (uPixel > 1.5){ a = (floor(a/uPx) + .5)*uPx; r = uPx*.6; star = 0.; soft_ = .1; }
+  float W = r*(1. + 1.6*soft_) + uPx; vD = q*W; vP = a + vD; vS = vec4(r, soft_, star, float(i)); vK = vec4(light, cover, turn_, flat_); gl_Position = cover < .01 ? vec4(2., 2., 0., 1.) : vec4(vP/uSize*2. - 1., 0., 1.);
+}`;
+  SOURCES["snow-flakes"] = () =>
+    HEAD.replace("in vec2 vUv;", "in vec2 vD, vP; flat in vec4 vS, vK;") +
+    SNOW +
+    `
+vec3 out_(vec3 c){ c = clamp(c, 0., 1.); return mix(c*12.92, 1.055*pow(max(c, 1e-5), vec3(1./2.4)) - .055, step(.0031308, c)); }
+float bar(vec2 p, float l, float w){ p.x -= clamp(p.x, 0., l); return smoothstep(w + uPx*.7, w - uPx*.5, length(p)); }
+void main(){
+  vec2 d = vD; float r = vS.x, a;
+  if (vS.z > .5){                                   // six arms, all grown alike
+    float c = cos(vK.z), s = sin(vK.z); d = mat2(c, s, -s, c)*d; d.y /= vK.w; float t = atan(d.y, d.x), l = length(d); t = abs(mod(t + PI/6., PI/3.) - PI/6.); vec2 q = l*vec2(cos(t), sin(t)); vec2 h = h22(vec2(vS.w, 5.)), k = vec2(.5, .866); float w = r*.055 + .25;
+    a = bar(q, r, w); for (int j = 0; j < 3; j++){ float x = r*(.34 + .24*float(j) + .08*h.x), len = r*(.34 - .09*float(j))*(.6 + .7*(j == 1 ? h.y : h.x)); vec2 o = q - vec2(x, 0.); a = max(a, bar(vec2(dot(o, k), dot(o, vec2(-k.y, k.x))), len, w*.8)); }
+    a = max(a, smoothstep(r*.20, r*.17, l*cos(t))*.7); a = max(a, exp(-l*l/(r*r)*1.6)*.16);
+  } else { float l = length(d)/r; a = vS.y < .5 ? smoothstep(1. + uPx/r, 1. - uPx/r, l) : exp(-l*l/(vS.y*vS.y)*1.2)*smoothstep(1. + 1.6*vS.y, .6, l); }
+  vec2 n = d/max(r, 1.); vec3 c = pal(vK.x)*(vS.z > .5 ? 1. : 1. - .16*clamp(dot(n, vec2(.2, -.8)), 0., 1.)); a *= vK.y; phloOut = vec4(out_(c)*a, a);
+}`;
+
+  // Settled snow is a row of columns: where the ledge is, and how much lies on it. Two neighbours make one piece of the ribbon.
+  VERTS["snow-ledge"] = () =>
+    HEAD.replace("in vec2 vUv; out vec4 phloOut;", "") +
+    CELL +
+    `
+uniform sampler2D uCols; out vec2 vP; out vec4 vL; flat out float vFloor;      // vL: top of the snow, the ledge, slope of the top, thickness
+void main(){
+  int i = gl_InstanceID, j = i + (gl_VertexID & 1); vec4 A = cell(uCols, i), C = cell(uCols, j); bool on = A.w > .5; vFloor = step(1.5, A.w);
+  vec4 L = j > 0 ? cell(uCols, j - 1) : C, N = cell(uCols, j + 1); if (j == i && L.w < .5) L = C; if (C.w < .5) N = C;
+  float s = (N.y + N.z - L.y - L.z)/max(N.x - L.x, 1.), top = C.y + C.z; vL = vec4(top, C.y, s, C.z); vP = vec2(C.x, gl_VertexID > 1 ? top + 2.*uPx : C.y - (vFloor > .5 ? 0. : min(.46*C.z, 8.)*1.3 + 1. + 2.*uPx));
+  gl_Position = on ? vec4(vP/uSize*2. - 1., 0., 1.) : vec4(2., 2., 0., 1.);
+}`;
+  SOURCES["snow-ledge"] = () =>
+    HEAD.replace(
+      "in vec2 vUv;",
+      "in vec2 vP; in vec4 vL; flat in float vFloor;",
+    ) +
+    SNOW +
+    `
+vec3 out_(vec3 c){ c = clamp(c, 0., 1.); return mix(c*12.92, 1.055*pow(max(c, 1e-5), vec3(1./2.4)) - .055, step(.0031308, c)); }
+void main(){
+  float px = max(uPx, .5), h = vL.w, lump = noise(vec2(vP.x/8.5, vFloor*9.), 0.), hang = vFloor > .5 ? 0. : min(.42*h, 7.)*(.66 + .50*lump) + min(h*.5, .9), deep = vL.x - vP.y, room = h + hang;
+  float a = smoothstep(-.6, .7, deep/px)*(vFloor > .5 ? 1. : smoothstep(-.7, .7, (vP.y - vL.y + hang)/px))*smoothstep(.5, 2.2, room); if (vFloor > .5) a *= smoothstep(.7, -.7, edge(vP)/px);
+  float t = clamp(deep/clamp(room, 3., vFloor > .5 ? 58. : 30.), 0., 1.), e = t*(vFloor > .5 ? .95 : 2.05); vec3 n = normalize(vec3(-vL.z*(1. - t)*1.2 + .10*noise(vP/7., 2.), cos(e), sin(e) + .22));
+  float grain = noise(vP/1.7, 4.)*.10 + noise(vP/5., 5.)*.08; if (vFloor > .5){ float w = noise(vec2(vP.x/74. + vP.y/40., deep/15.), 6.), v = noise(vec2(vP.x/23. + deep/9., deep/5.), 7.); n = normalize(n + vec3(w*.55 + v*.20, -.10*w, 0.)); grain += .30 + .16*w; }
+  vec3 c = white(n, clamp(t*t*(vFloor > .5 ? .60 : .85) + grain, 0., 1.)) + pal(1.)*exp(-deep*deep/(px*px*3.))*.10;
+  c += glint(vP, .06*uSparks)*(1. - .6*t)*2.2; a *= smoothstep(0., .3, uBreath); phloOut = vec4(out_(c)*a, a);
+}`;
+
+  const FLOOR = 90; // elements lower than this have no drift at the bottom
+  class SnowSim {
+    constructor() {
+      this.tap = pointer.tap;
+      this.seen = new WeakSet();
+      this.t = { cols: {}, air: {}, bits: {} };
+      this.n = 0;
+      this.bits = [];
+      this.fall = 40;
+      this.drift = 40;
+      this.waves = [];
+      this.gx = 40;
+      this.gy = 24;
+      this.air = new Float32Array(SHEET * 4 * 4);
+      this.vel = new Float32Array(this.gx * this.gy * 2);
+      this.was = [0, 0];
+      this.key = "";
+      this.age = 0;
+    }
+    // the ledges: every place where something solid has air above it, read from the shapes of letters and boxes
+    survey(b) {
+      const P = b.P,
+        tall = Math.max(P.depth, 0),
+        [bt, , bb, bl] = b.bleed,
+        dx = Math.max(2, b.W / 1100),
+        n = Math.ceil(b.W / dx),
+        sy = Math.min(1, 1000 / b.H),
+        rows = Math.max(1, Math.round(b.H * sy)),
+        f = b.from,
+        runs = [],
+        m = b.mask,
+        letters =
+          m && m.items.some((i) => i.role !== "break") && f !== 0 && f !== 1;
+      // how deep it can get: in proportion to the letters, the box or the drawing that carries it
+      const px = (i) =>
+          Math.max(
+            0,
+            ...i.glyphs.map(
+              (g) => parseFloat(/([\d.]+)px/.exec(g.font)?.[1]) || 0,
+            ),
+          ),
+        much = tall * Math.sqrt(P.scale),
+        own = m
+          ? m.items
+              .filter((i) => i.role !== "break")
+              .map((i) => ({
+                at: i.at,
+                T:
+                  clamp(
+                    i.glyphs
+                      ? 0.15 * px(i)
+                      : i.art
+                        ? 0.11 * Math.min(i.at[2], i.at[3])
+                        : Math.min(0.34 * i.at[3], 10 + 0.12 * i.at[3]),
+                    4,
+                    46,
+                  ) * much,
+              }))
+              .sort((p, q) => p.at[2] * p.at[3] - q.at[2] * q.at[3])
+          : [];
+      const deep = (r) => {
+        const i = r.x.length >> 1,
+          x = r.x[i],
+          y = b.H - r.y[i],
+          o =
+            own.find(
+              ({ at }) =>
+                x > at[0] - 3 &&
+                x < at[0] + at[2] + 3 &&
+                y > at[1] - 3 &&
+                y < at[1] + at[3] + 3,
+            ) || own[0],
+          open = (r.left ? 0 : 1) + (r.right ? 0 : 1);
+        return Math.min(
+          o ? o.T : 9 * much,
+          (r.x[r.x.length - 1] - r.x[0]) * [1.2, 0.55, 0.34][open],
+        );
+      };
+      if (letters) {
+        const c = (this.cv = this.cv || document.createElement("canvas")),
+          x = c.getContext("2d", { willReadFrequently: true });
+        c.width = n;
+        c.height = rows;
+        x.drawImage(m.cv, 0, 0, n, rows);
+        const d = x.getImageData(0, 0, n, rows).data,
+          v = (i, j) =>
+            i < 0 || i >= n || j < 0 || j >= rows
+              ? 0
+              : Math.max(d[(j * n + i) * 4], d[(j * n + i) * 4 + 2]);
+        let live = [];
+        const wall = (i, j) => {
+          let c = 0;
+          while (j - 1 - c >= 0 && v(i, j - 1 - c) >= 128) c++;
+          return c / sy;
+        }; // how high something stands right beside a ledge
+        for (let i = 0; i < n; i++) {
+          const now = [];
+          let gap = 9,
+            sky = true;
+          for (let j = 0, was = 0; j < rows; j++) {
+            const u = v(i, j);
+            if (u >= 128 && was < 128 && gap * 1 >= 3) {
+              const y = b.H - (j + 0.5 - (u - 128) / Math.max(u - was, 1)) / sy;
+              let r = null,
+                best = dx * 1.45 + 1;
+              for (const q of live) {
+                const e = Math.abs(q.y[q.y.length - 1] - y);
+                if (e < best && !q.taken) {
+                  best = e;
+                  r = q;
+                }
+              }
+              if (!r) {
+                r = { x: [], y: [], air: [], left: wall(i - 1, j), right: 0 };
+                runs.push(r);
+              }
+              r.taken = true;
+              r.x.push((i + 0.5) * dx);
+              r.y.push(y);
+              r.air.push(sky ? 1e3 : gap);
+              r.end = [i, j];
+              now.push(r);
+            }
+            if (u >= 128) {
+              gap = 0;
+              sky = false;
+            } else gap += 1 / sy;
+            was = u;
+          }
+          live = now;
+          for (const q of live) q.taken = false;
+        }
+        for (const r of runs) r.right = wall(r.end[0] + 1, r.end[1]);
+      }
+      if (bt > 3 && f !== 0) {
+        const r = {
+            x: [],
+            y: [],
+            left: 0,
+            right: 0,
+            T: Math.min(
+              clamp(Math.max(b.h * 0.15, bt * 0.55), 5, 46) * much,
+              bt * 0.86,
+            ),
+          },
+          q = b.radius,
+          k = Math.max(dx, 2);
+        for (let x = 0; x <= b.w; x += k) {
+          const e = Math.min(x, b.w - x),
+            c =
+              e < q ? q - Math.sqrt(Math.max(q * q - (q - e) * (q - e), 0)) : 0;
+          r.x.push(bl + x);
+          r.y.push(bb + b.h - c);
+        }
+        runs.push(r);
+      }
+      const old = this.cols,
+        keep = (r) => r.x.length > 2;
+      if (b.h >= FLOOR && f !== 1 && f !== 7 && P.depth > 0) {
+        const r = {
+            x: [],
+            y: [],
+            floor: true,
+            T: clamp(b.h * 0.13, 10, 90) * tall,
+          },
+          k = Math.max(dx * 1.5, 3);
+        for (let x = 0; x <= b.w + k; x += k) {
+          r.x.push(bl + Math.min(x, b.w));
+          r.y.push(bb);
+        }
+        runs.push(r);
+      }
+      const list = runs.filter(keep),
+        N = Math.min(
+          list.reduce((a, r) => a + r.x.length, 0),
+          8192,
+        ),
+        C = {
+          x: new Float32Array(N),
+          y: new Float32Array(N),
+          h: new Float32Array(N),
+          max: new Float32Array(N),
+          link: new Uint8Array(N),
+        };
+      let k = 0;
+      const s = Math.floor(P.seed) * 3.1;
+      for (const r of list)
+        for (let i = 0; i < r.x.length && k < N; i++, k++) {
+          const L = r.x.length,
+            x = r.x[i],
+            T1 = r.T === undefined ? (r.T = deep(r)) : r.T,
+            slope = Math.abs(
+              (r.y[Math.min(i + 2, L - 1)] - r.y[Math.max(i - 2, 0)]) /
+                (r.x[Math.min(i + 2, L - 1)] - r.x[Math.max(i - 2, 0)] || 1),
+            ),
+            a = x - r.x[0] + r.left,
+            c = r.x[L - 1] - x + r.right,
+            e = r.floor
+              ? 1
+              : Math.min(Math.min(a, c) / Math.max(T1 * 1.15, 1), 1);
+          const wave = r.floor
+            ? 0.62 +
+              0.26 * wobble(x / (T1 * 3.1) + s) +
+              0.16 * wobble(x / (T1 * 1.1) + s + 9)
+            : 0.84 +
+              0.2 * wobble(x / Math.max(T1 * 1.6, 9) + s) +
+              0.07 * wobble(x / 7 + s);
+          C.x[k] = x;
+          C.y[k] = r.y[i];
+          C.max[k] = r.floor
+            ? T1 * wave
+            : Math.min(
+                T1 *
+                  wave *
+                  Math.sqrt(1 - (1 - e) * (1 - e)) *
+                  (1 - clamp((slope - 0.35) / 0.85, 0, 1)),
+                (r.air ? r.air[i] : 1e3) * 0.55,
+              );
+          C.link[k] = i < L - 1 ? (r.floor ? 2 : 1) : 0;
+          C.h[k] = -1;
+          r.at = r.at === undefined ? k : r.at;
+        }
+      // and it comes to rest: too steep a slope slides until it holds, and against a wall it is no higher than the wall
+      for (const r of list)
+        if (!r.floor && r.at !== undefined) {
+          const o = r.at,
+            e = Math.min(o + r.x.length, N) - 1,
+            M = C.max;
+          for (let n = 0; n < 26; n++)
+            for (let i = o; i < e; i++) {
+              const d = C.y[i] + M[i] - C.y[i + 1] - M[i + 1],
+                over = Math.abs(d) - (C.x[i + 1] - C.x[i]) * 1.2,
+                q = clamp(
+                  (M[i] - M[i + 1]) * 0.07 +
+                    (over > 0 ? Math.sign(d) * over * 0.24 : 0),
+                  -M[i + 1],
+                  M[i],
+                );
+              M[i] -= q;
+              M[i + 1] += q;
+            }
+          for (let i = o; i <= e; i++)
+            M[i] = Math.min(
+              M[i],
+              r.left + 1.5 + (C.x[i] - C.x[o]) * 1.3,
+              r.right + 1.5 + (C.x[e] - C.x[i]) * 1.3,
+              (r.air ? r.air[i - o] : 1e3) * 0.6,
+            );
+        }
+      // snow stays where it was when things only move a little
+      if (old && old.x.length) {
+        const map = new Map();
+        for (let i = 0; i < old.x.length; i++) {
+          const q = Math.round(old.x[i] / 4);
+          if (!map.has(q)) map.set(q, []);
+          map.get(q).push(i);
+        }
+        for (let i = 0; i < N; i++) {
+          let best = 14,
+            w = -1;
+          for (const o of [0, -1, 1])
+            for (const j of map.get(Math.round(C.x[i] / 4) + o) || []) {
+              const e =
+                Math.abs(old.y[j] - C.y[i]) + Math.abs(old.x[j] - C.x[i]);
+              if (e < best) {
+                best = e;
+                w = j;
+              }
+            }
+          C.h[i] = w < 0 ? -1 : Math.min(old.h[w], C.max[i]);
+        }
+      }
+      const first = !old || this.age < 2.5;
+      for (let i = 0; i < N; i++)
+        if (C.h[i] < 0)
+          C.h[i] = C.max[i] * P.fill * (b.still ? 1 : first ? 0.7 : 0.05);
+      this.cols = C;
+      this.n = N;
+      this.data = new Float32Array(
+        SHEET * 4 * Math.max(1, Math.ceil((N + 2) / SHEET)),
+      );
+    }
+    puff(x, y, vx, vy, r, life, kind) {
+      if (this.bits.length >= 500) {
+        if (kind !== 1) return;
+        this.bits.shift();
+      }
+      this.bits.push({ x, y, vx, vy, r, life, age: 0, kind });
+    } // lumps go before powder
+    step(b, dt) {
+      for (const k of ["snow-flakes", "snow-ledge"]) if (!use(k)) return false;
+      const P = b.P,
+        still = b.still,
+        r = (this.r = this.r || rng(b.id * 17 + 5)),
+        v = b.vit.ptr,
+        [bt, , bb, bl] = b.bleed,
+        real = Math.min(b.dt || 0, 0.1);
+      b.plain = bare(b);
+      this.age += real;
+      const key = [
+        b.W,
+        b.H,
+        b.w,
+        b.h,
+        b.radius,
+        b.from,
+        P.depth,
+        P.scale,
+        P.seed,
+        still,
+        b.mask ? b.mask.v : -1,
+      ].join();
+      if (key !== this.key) {
+        this.key = key;
+        this.survey(b);
+      }
+      const C = this.cols,
+        N = this.n,
+        storm = clamp(P.heat - 1, 0, 1),
+        gust =
+          (tilt.on && P.touch ? tilt.x * 120 : 0) +
+          (12 + 70 * storm) * Math.sin(b.t * 0.17) +
+          (8 + 60 * storm) * Math.sin(b.t * 0.41 + 1) +
+          50 * storm;
+      this.wind = gust;
+      if (!still) {
+        this.fall = (this.fall + (dt * (92 + 60 * storm)) / (b.h + 52)) % 256;
+        this.drift = (this.drift + (dt * gust) / (b.w + 52) + 256) % 256;
+      }
+      // settling: a little everywhere, more in some places, until the ledge is full
+      if (still) for (let i = 0; i < N; i++) C.h[i] = C.max[i] * P.fill;
+      else if (dt) {
+        const grow = dt * (0.028 + 0.05 * storm) * P.heat * P.spread,
+          melt = 1 - Math.exp(-dt * 1.5);
+        let gone = 0;
+        for (let i = 0; i < N; i++) {
+          const want = C.max[i] * P.fill,
+            h = C.h[i];
+          if (h < want)
+            C.h[i] = Math.min(
+              want,
+              h + grow * (C.max[i] * 0.7 + 3) * (0.4 + 1.2 * r()),
+            );
+          else if (h > want + 0.05) {
+            const d = (h - want) * melt;
+            C.h[i] = h - d;
+            gone += d;
+            if (C.link[i] !== 2 && r() < d * 0.1)
+              this.puff(
+                C.x[i],
+                C.y[i] - 2,
+                (r() - 0.5) * 5,
+                -8 - 20 * r(),
+                0.8 + 1.1 * r(),
+                1.6,
+                2,
+              );
+          }
+        }
+        for (let i = 0; i < N - 1; i++)
+          if (C.link[i]) {
+            const d = C.y[i] + C.h[i] - C.y[i + 1] - C.h[i + 1],
+              w = C.x[i + 1] - C.x[i],
+              over = Math.abs(d) - w * 1.5;
+            let q = (C.h[i] - C.h[i + 1]) * Math.min(dt * 1.2, 0.2);
+            if (over > 0) q += Math.sign(d) * over * 0.22;
+            q = clamp(q, -C.h[i + 1], C.h[i]);
+            C.h[i] -= q;
+            C.h[i + 1] += q;
+          }
+        this.brush(b, real, r);
+        this.shake(b, dt, r);
+        this.move(b, dt, r);
+      }
+      this.blow(b, real, dt);
+      if (still) this.bits = [];
+      const D = this.data;
+      for (let i = 0; i < N; i++) {
+        D[i * 4] = C.x[i];
+        D[i * 4 + 1] = C.y[i];
+        D[i * 4 + 2] = C.h[i];
+        D[i * 4 + 3] = C.link[i];
+      }
+      if (N) table(this.t.cols, D, D.length / 4 / SHEET);
+      if (!still || !this.t.air.tex) table(this.t.air, this.air, 4);
+      if (this.bits.length) {
+        const B = (this.loose = this.loose || new Float32Array(SHEET * 4 * 4));
+        this.bits.forEach((q, i) => {
+          const u = q.age / q.life,
+            wide = q.kind === 0 ? 1 + 2.2 * u : 1;
+          B.set(
+            [
+              q.x,
+              q.y,
+              q.r * wide,
+              q.kind === 0
+                ? 0.55 * (1 - u)
+                : q.kind === 1
+                  ? Math.min((1 - u) * 5, 1)
+                  : 0.75,
+              q.kind === 0 ? 1.3 : q.kind === 1 ? 0.45 : 0.2,
+              q.kind === 2 ? 0.8 : 0.97,
+              1,
+              0,
+            ],
+            i * 8,
+          );
+        });
+        table(this.t.bits, B, 4);
+      }
+      return true;
+    }
+    brush(b, dt, r) {
+      // a moving pointer sweeps snow off, and it flies the way the hand goes
+      const v = b.vit.ptr,
+        C = this.cols;
+      this.pv = [0, 0];
+      if (!(b.P.touch > 0) || v.power < 0.05 || !dt) {
+        this.was = [v.x, v.y];
+        this.on = false;
+        return;
+      }
+      if (!this.on) {
+        this.was = [v.x, v.y];
+        this.on = true;
+      }
+      const vx = (v.x - this.was[0]) / dt,
+        vy = (v.y - this.was[1]) / dt,
+        go = Math.hypot(vx, vy);
+      this.pv = [clamp(vx, -1600, 1600), clamp(vy, -1600, 1600)];
+      this.was = [v.x, v.y];
+      if (go < 40) return;
+      const R =
+          clamp(Math.min(b.w, b.h) * 0.085, 12, 42) * Math.sqrt(b.P.touch),
+        k = 1 - Math.exp(-dt * Math.min(go / 28, 26));
+      for (let i = 0; i < this.n; i++) {
+        const x = C.x[i] - v.x,
+          y = C.y[i] + C.h[i] * 0.5 - v.y,
+          d = (x * x + y * y) / (R * R);
+        if (d > 1.6 || C.h[i] < 0.4) continue;
+        const q = C.h[i] * k * Math.exp(-d * 1.4);
+        C.h[i] -= q;
+        if (r() < q * 0.3)
+          this.puff(
+            C.x[i],
+            C.y[i] + C.h[i],
+            this.pv[0] * 0.22 * (0.4 + r()) + (r() - 0.5) * 60,
+            Math.abs(this.pv[1]) * 0.1 + 20 + 60 * r(),
+            0.9 + 2.2 * r(),
+            0.5 + 0.8 * r(),
+            r() < 0.3 ? 1 : 0,
+          );
+      }
+    }
+    shake(b, dt, r) {
+      // a tap sends a jolt through everything, and the snow lets go as it passes
+      const C = this.cols,
+        [, , bb, bl] = b.bleed,
+        hit = tapped(this, b),
+        add = (x, y, power) =>
+          this.waves.push({
+            x: bl + x * b.w,
+            y: bb + (1 - y) * b.h,
+            r: 0,
+            power,
+          });
+      if (hit) add(hit[0], hit[1], 1);
+      for (const q of b.vit.flares)
+        if (!this.seen.has(q)) {
+          this.seen.add(q);
+          add(q.x, q.y, clamp(q.power * 0.7, 0.4, 2));
+        }
+      for (const w of this.waves) {
+        const r0 = w.r;
+        w.r += dt * 1100;
+        const far = Math.max(b.w, b.h) * 0.55 * w.power + 60;
+        for (let i = 0; i < this.n; i++) {
+          const d = Math.hypot(C.x[i] - w.x, C.y[i] - w.y);
+          if (d < r0 || d >= w.r || d > far) continue;
+          const floor = C.link[i] === 2,
+            part = floor
+              ? 0.25 * Math.exp(-d / 60)
+              : (0.96 - 0.3 * r()) * smooth(far, far * 0.6, d),
+            q = C.h[i] * part;
+          C.h[i] -= q;
+          if (r() < Math.min(q * (floor ? 0.5 : 0.085), 0.7))
+            this.puff(
+              C.x[i],
+              C.y[i] + C.h[i] + q * 0.5,
+              ((C.x[i] - w.x) / (d + 20)) * 70 + (r() - 0.5) * 40,
+              floor ? 60 + 90 * r() : 10 + 50 * r(),
+              floor
+                ? 1 + 1.6 * r()
+                : clamp(q * (0.16 + 0.34 * r() * r()), 1.6, 11),
+              2.8,
+              floor ? 0 : 1,
+            );
+        }
+      }
+      this.waves = this.waves.filter((w) => w.r < Math.max(b.W, b.H) * 1.5);
+    }
+    move(b, dt, r) {
+      // lumps fall, trail powder, and are added to the drift where they land
+      const C = this.cols,
+        floor = this.n && C.link[this.n - 2] === 2 ? this.n : 0,
+        base = b.bleed[2];
+      let first = 0;
+      if (floor) {
+        first = this.n - 2;
+        while (first > 0 && C.link[first - 1] === 2) first--;
+      }
+      for (const q of this.bits) {
+        q.age += dt;
+        const air = q.kind === 0 ? 2.6 : q.kind === 1 ? 0.35 : 0.1;
+        q.vy -= (q.kind === 0 ? 70 : 520) * dt;
+        q.vx +=
+          (this.wind * (q.kind === 0 ? 1 : 0.2) - q.vx) *
+          (1 - Math.exp(-dt * air));
+        q.vy *= Math.exp(-dt * air);
+        q.x += q.vx * dt;
+        q.y += q.vy * dt;
+        if (q.kind === 1 && r() < dt * 9 && q.r > 1.6) {
+          this.puff(
+            q.x,
+            q.y,
+            q.vx * 0.3,
+            q.vy * 0.25,
+            q.r * 0.5,
+            0.5 + 0.5 * r(),
+            0,
+          );
+          q.r *= 0.94;
+        }
+        let ground = base;
+        if (floor) {
+          const i =
+            first +
+            clamp(
+              Math.round(
+                (q.x - C.x[first]) / (C.x[first + 1] - C.x[first] || 1),
+              ),
+              0,
+              this.n - 1 - first,
+            );
+          ground += C.h[i];
+          if (q.y < ground && q.kind) {
+            const m = q.kind === 1 ? q.r * 0.5 : 0;
+            if (m)
+              for (let k = -2; k <= 2; k++)
+                if (i + k >= first && i + k < this.n)
+                  C.h[i + k] = Math.min(
+                    C.h[i + k] + m * (0.42 - 0.12 * Math.abs(k)),
+                    C.max[i + k] * 1.6 + 4,
+                  );
+          }
+        }
+        if (q.y < ground - (floor ? 0 : 12)) {
+          if (q.kind === 1 && floor)
+            for (let k = 0; k < 2; k++)
+              this.puff(
+                q.x,
+                ground,
+                (r() - 0.5) * 90,
+                30 + 50 * r(),
+                q.r * 0.45,
+                0.5 + 0.4 * r(),
+                0,
+              );
+          q.age = 1e3;
+        }
+      }
+      this.bits = this.bits.filter((q) => q.age < q.life);
+    }
+    blow(b, dt, step) {
+      // a coarse field of wind: the pointer pushes it, and what it has moved drifts back
+      const { gx, gy, vel, air } = this,
+        v = b.vit.ptr,
+        [, , bb, bl] = b.bleed,
+        cw = b.w / (gx - 1),
+        ch = b.h / (gy - 1),
+        R = clamp(Math.min(b.w, b.h) * 0.2, 24, 110),
+        P = b.P,
+        p = this.pv || [0, 0],
+        on = v.power > 0.05 && P.touch > 0,
+        k = Math.min(dt * 9, 1),
+        slow = Math.exp(-dt * 1.5),
+        back = Math.exp(-dt * 0.55);
+      if (!dt) return;
+      for (let j = 0, n = 0; j < gy; j++)
+        for (let i = 0; i < gx; i++, n++) {
+          let u = vel[n * 2] * slow,
+            w = vel[n * 2 + 1] * slow;
+          if (on) {
+            const x = bl + i * cw - v.x,
+              y = bb + j * ch - v.y,
+              d = (x * x + y * y) / (R * R);
+            if (d < 6) {
+              const e = Math.exp(-d) * k * P.touch,
+                l = Math.sqrt(d) + 0.15;
+              u += (p[0] * 0.55 + (x / R / l) * 36) * e;
+              w += (p[1] * 0.55 + (y / R / l) * 36) * e;
+            }
+          }
+          vel[n * 2] = u = clamp(u, -900, 900);
+          vel[n * 2 + 1] = w = clamp(w, -900, 900);
+          air[n * 4] = clamp((air[n * 4] + u * dt) * back, -150, 150);
+          air[n * 4 + 1] = clamp((air[n * 4 + 1] + w * dt) * back, -150, 150);
+        }
+    }
+    bind(b) {
+      f1("uOwn", b.plain ? 0 : 1);
+      this.moon(b);
+      const floor =
+        b.h >= FLOOR && b.from !== 1 && b.from !== 7 && b.P.depth > 0;
+      f1(
+        "uGround",
+        floor && b.plain ? clamp(b.h * 0.13, 10, 90) * b.P.depth * b.P.fill : 0,
+      );
+    }
+    moon(b) {
+      const l = tilt.on && b.P.touch ? tilt.x : Math.sin(b.t * 0.09) * 0.25;
+      f3("uMoon", -0.42 + l * 0.8, 0.78, 0.52);
+    }
+    over(b, x, y, layer) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(x, y, b.pw, b.ph);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(x, y, b.pw, b.ph);
+      const P = b.P,
+        A = b.w * b.h;
+      const flakes = () => {
+        use("snow-flakes");
+        b.uniforms(b.t);
+        f1("uLayer", layer);
+        this.moon(b);
+        tex(4, "uAir", this.t.air.tex);
+        f4("uFall", this.fall, this.drift, this.wind, 0);
+        f4("uGrid", this.gx, this.gy, 0, 0);
+        f2(
+          "uFlake",
+          clamp(Math.sqrt(A) / 620, 0.62, 1.15),
+          layer === 2 ? 0.85 : 1,
+        );
+        i1("uLoose", 0);
+        const gap =
+            lerp(9, 17, clamp(Math.sqrt(A) / 900, 0, 1)) * Math.sqrt(P.scale),
+          n = clamp(
+            Math.round(
+              (A / (gap * gap)) * P.heat * (1 + 0.5 * clamp(P.heat - 1, 0, 1)),
+            ),
+            0,
+            9000,
+          ),
+          part = layer === 1 ? 0.84 : layer === 2 ? 0.16 : 1;
+        if (n)
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(n * part));
+      };
+      if (layer !== 2) flakes();
+      if (layer !== 1) {
+        if (this.n > 1 && use("snow-ledge")) {
+          b.uniforms(b.t);
+          this.moon(b);
+          tex(4, "uCols", this.t.cols.tex);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.n - 1);
+        }
+        if (this.bits.length && this.t.bits.tex) {
+          use("snow-flakes");
+          b.uniforms(b.t);
+          this.moon(b);
+          tex(4, "uAir", this.t.air.tex);
+          tex(5, "uBits", this.t.bits.tex);
+          i1("uLoose", 1);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.bits.length);
+        }
+        if (layer === 2) flakes();
+      }
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+    }
+    free() {
+      for (const k in this.t)
+        if (this.t[k].tex && gl) {
+          gl.deleteTexture(this.t[k].tex);
+          this.t[k].tex = null;
+        }
+    }
+  }
+  const smooth = (a, b, x) => {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const wobble = (x) => {
+    const i = Math.floor(x),
+      f = x - i,
+      u = f * f * (3 - 2 * f),
+      h = (n) => {
+        const s = Math.sin(n * 127.1 + 11.7) * 43758.5453;
+        return (s - Math.floor(s)) * 2 - 1;
+      };
+    return lerp(h(i), h(i + 1), u);
+  }; // smooth, random and repeatable, -1..1
+  SIMS.snow = SnowSim;
+
+  /* ── Growing ice ── */
+
+  // Level 0 is a stem, level 1 a branch, level 2 a twig. Each fragment carries the time when the ice gets there, and the depth test keeps the first.
+  VERTS["frost-grow"] = () =>
+    HEAD.replace("in vec2 vUv; out vec4 phloOut;", "") +
+    CELL +
+    `
+uniform sampler2D uFerns; uniform int uLevel, uFirst, uBranches, uTwigs; uniform float uBits; uniform vec4 uGap;      // gap: between branches, between twigs, length that takes one unit of time, size of a pixel
+out vec2 vD; out vec3 vT; flat out vec2 vW;        // vD: across, in px. vT: time, direction, how fine. vW: core and half width
+vec2 alike(vec2 p){ return p + vec2(noise(p/21. + uSeed, 0.), noise(p/21. + 40. + uSeed, 0.))*2.9*sqrt(uScale) + vec2(noise(p/5.5, 0.), noise(p/5.5 + 30., 0.))*.85; }      // no two twigs are quite alike
+void walk(vec2 p, float a, float k, float s, out vec2 q, out float b){ b = a + k*s; q = p + (abs(k) < 1e-4 ? s*vec2(cos(a), sin(a)) : vec2(sin(b) - sin(a), cos(a) - cos(b))/k); }      // along an arc
+void main(){
+  int id = gl_InstanceID, f = uLevel == 0 ? id : uLevel == 1 ? id/uBranches : id/(uBranches*uTwigs), j = uLevel == 1 ? id - f*uBranches : (id - f*uBranches*uTwigs)/uTwigs, t = id - (f*uBranches + j)*uTwigs; f += uFirst;
+  vec4 A = cell(uFerns, f*2), B = cell(uFerns, f*2 + 1); float L = A.w, s = float(gl_VertexID >> 1)/uBits, side = float(gl_VertexID & 1)*2. - 1., a = A.z, k = B.y, len = L, time = B.x, core = 1.25, wide = 2.6, fine0 = 0., fine1 = .12; vec2 p = A.xy; bool ok = true;
+  if (uLevel > 0){
+    float hand = float(j & 1)*2. - 1.; vec2 h = h22(vec2(f*131 + j, 7.)); float at0 = (float(j >> 1) + .35 + .25*hand + .3*(h.x - .5))*uGap.x, x = at0/L; ok = x < .97 && at0 > 0.; float b; vec2 q; walk(p, a, k, at0, q, b);
+    len = L*.44*(smoothstep(-.05, .22, x)*pow(max(1. - x, 0.), .75) + .03)*(.70 + .55*h.y)*B.w; a = b + hand*(.98 + .10*h.x); k = -hand*.42/max(len, 6.); time += at0/uGap.z; p = q; core = .85; wide = 1.7; fine0 = .14; fine1 = .50;
+    if (uLevel > 1){
+      float turn_ = float(t & 1)*2. - 1.; vec2 g = h22(vec2(f*131 + j, 100 + t)); float u = (float(t >> 1) + .5 + .5*(g.x - .5))*uGap.y; ok = ok && u < len*.97; walk(p, a, k, u, q, b); float l1 = min(uGap.x*1.35, (len - u)*.70)*(.60 + .60*g.y);
+      a = b + turn_*(1.00 + .12*g.x); k = -turn_*.25/max(l1, 3.); time += u*1.06/uGap.z; p = q; len = l1; core = .55; wide = uGap.y*.80; fine0 = .5; fine1 = 1.;
+    }
+  }
+  core = max(core, uGap.w*.62); wide = max(wide, core*1.3); vec2 q; float b; walk(p, a, k, len*s, q, b); vec2 n = vec2(-sin(b), cos(b)); time += len*s/uGap.z; float taper = uLevel > 1 ? 1. - .55*s : 1. - .7*s;
+  vD = vec2(side*wide, 0.); vT = vec3(time, b/PI, mix(fine0, fine1, s)); vW = vec2(core*mix(1., .6, float(uLevel > 0)*s), wide); q += n*side*wide*taper; vD.x *= taper; q = alike(q);
+  gl_Position = ok ? vec4(q/uSize*2. - 1., 0., 1.) : vec4(2., 2., 0., 1.);
+}`;
+  SOURCES["frost-grow"] = () =>
+    HEAD.replace("in vec2 vUv;", "in vec2 vD; in vec3 vT; flat in vec2 vW;") +
+    `
+uniform int uLevel; uniform vec4 uGap;
+void main(){
+  float d = abs(vD.x), h = exp(-d*d/(vW.x*vW.x))*(uLevel == 0 ? 1. : uLevel == 1 ? .82 : .58) + .16*(1. - d/vW.y); float t = vT.x + d*.9/uGap.z; if (t > 1.2) discard;
+  gl_FragDepth = clamp(t/1.3 - h*.004, 0., 1.); phloOut = vec4(t, min(h, 1.), fract(vT.y + 4.), vT.z);
+}`;
+  // warmth on the glass: put there by the pointer and by running drops, spreading a little, and lost to the cold
+  SOURCES["frost-melt"] = () =>
+    HEAD +
+    `
+uniform sampler2D uPrev; uniform vec4 uStroke, uWarm, uDrop[12];      // stroke: from, to. warm: size, strength, seconds, refreezing
+void main(){
+  vec2 p = vUv*uSize, e = 1.5/vec2(textureSize(uPrev, 0)); vec4 c = texture(uPrev, vUv); float m = c.r*.72 + .07*(texture(uPrev, vUv + vec2(e.x, 0.)).r + texture(uPrev, vUv - vec2(e.x, 0.)).r + texture(uPrev, vUv + vec2(0., e.y)).r + texture(uPrev, vUv - vec2(0., e.y)).r);
+  vec2 a = uStroke.xy, b = uStroke.zw - a, o = p - a; o -= b*clamp(dot(o, b)/max(dot(b, b), .01), 0., 1.); m += uWarm.y*uWarm.z*exp(-dot(o, o)/(uWarm.x*uWarm.x));
+  for (int i = 0; i < 12; i++) if (uDrop[i].z > .1 && uDrop[i].w > 6.){ vec2 q = p - uDrop[i].xy; q.y -= clamp(q.y, 0., uDrop[i].w*uWarm.z + 2.); m = max(m, .95*exp(-dot(q, q)/(uDrop[i].z*uDrop[i].z*.8))); }
+  m = clamp(m - uWarm.w*uWarm.z*(.35 + .65*m), 0., 1.35); phloOut = vec4(m, max(c.g - .10*uWarm.z, smoothstep(.35, .85, m)), 0., 1.);
+}`;
+
+  class FrostSim {
+    constructor() {
+      this.t = {};
+      this.table = {};
+      this.tap = pointer.tap;
+      this.seen = new WeakSet();
+      this.front = 0;
+      this.cracks = [];
+      this.drops = [];
+      this.wait = 0;
+      this.was = null;
+      this.rest = 0;
+    }
+    seeds(b) {
+      // where the feathers start, which way they go, and how far
+      const P = b.P,
+        [, , bb, bl] = b.bleed,
+        r = rng(Math.floor(P.seed) * 7 + 3),
+        w = b.w,
+        h = b.h,
+        f = b.from,
+        S = P.scale,
+        small = Math.min(w, h),
+        out = [],
+        add = (x, y, a, L, t = 0, wide = 1) =>
+          out.push([x, y, a, L, t, ((r() - 0.5) * 2.2) / L, 0, wide]);
+      const side = (n, reach) => {
+        // along one side of the element
+        const long = n < 2 ? w : h,
+          deep = n < 2 ? Math.min(h, w * 1.7) : Math.min(w, h * 1.7),
+          gap = clamp(Math.sqrt(small) * 1.05, 7, 30) * S,
+          a0 = [1.571, -1.571, 0, 3.1416][n];
+        for (let x = gap * r(); x < long; x += gap * (0.55 + 0.9 * r())) {
+          const q = r(),
+            L =
+              clamp(
+                deep *
+                  reach *
+                  (q < 0.24 ? 0.62 + 0.55 * r() : 0.16 + 0.34 * r()),
+                9,
+                620,
+              ) * Math.sqrt(S),
+            a = a0 + (r() - 0.5) * 1.15;
+          if (n < 2) add(bl + x, bb + (n ? h + 1 : -1), a, L, 0.1 * r());
+          else add(bl + (n === 3 ? w + 1 : -1), bb + x, a, L, 0.1 * r());
+        }
+      };
+      if (f < 4) side(f, 1.05);
+      else if (f === 4) {
+        const k = clamp(w / h, 0.4, 2.6);
+        side(0, 0.56);
+        side(1, 0.56);
+        side(2, 0.56 / Math.max(k * 0.8, 1));
+        side(3, 0.56 / Math.max(k * 0.8, 1));
+      } else if (f === 5) {
+        const a = r() * 1.05;
+        for (let i = 0; i < 6; i++) {
+          add(
+            bl + w / 2,
+            bb + h / 2,
+            a + i * 1.0472,
+            Math.hypot(w, h) * 0.5 * (0.92 + 0.1 * r()),
+            0,
+            1.25,
+          );
+          out[out.length - 1][5] = 0;
+        }
+      } else if (f === 6) {
+        const gap = clamp(small * 0.3, 26, 130) * S,
+          n = clamp(Math.round(((w * h) / (gap * gap)) * 1.2), 3, 44);
+        for (let i = 0; i < n; i++) {
+          const x = bl + w * r(),
+            y = bb + h * r(),
+            a = r() * 1.05,
+            t = 0.28 * r(),
+            L = gap * (0.7 + 0.8 * r());
+          for (let k = 0; k < 6; k++) {
+            add(x, y, a + k * 1.0472, L * (0.8 + 0.3 * r()), t);
+            out[out.length - 1][5] *= 0.35;
+          }
+        }
+      }
+      if (
+        b.mask &&
+        b.mask.items.some((i) => i.role === "solid" || i.role === "fuel")
+      )
+        this.outline(b, r, add);
+      return out.slice(0, 380);
+    }
+    outline(b, r, add) {
+      // letters and boxes grow feathers too: outwards, or inwards when they are made of ice
+      const m = b.mask,
+        W = Math.min(640, Math.ceil(b.W / 2)),
+        k = b.W / W,
+        H = Math.max(1, Math.round(b.H / k)),
+        c = document.createElement("canvas"),
+        x = c.getContext("2d", { willReadFrequently: true });
+      c.width = W;
+      c.height = H;
+      x.drawImage(m.cv, 0, 0, W, H);
+      const d = x.getImageData(0, 0, W, H).data,
+        big = m.big || Math.min(b.w, b.h) * 0.3;
+      for (const n of [2, 0]) {
+        const v = (i, j) => d[(j * W + i) * 4 + n],
+          pts = [];
+        for (let j = 2; j < H - 2; j++)
+          for (let i = 2; i < W - 2; i++)
+            if (
+              (v(i, j) > 100 && v(i, j) < 250) ||
+              (v(i, j) >= 250 &&
+                (v(i - 1, j) < 60 ||
+                  v(i + 1, j) < 60 ||
+                  v(i, j - 1) < 60 ||
+                  v(i, j + 1) < 60))
+            )
+              pts.push([i, j]);
+        const want = Math.min(
+          Math.round((pts.length * k) / clamp(big * 0.16, 9, 26)),
+          n ? 150 : 170,
+        );
+        for (let q = 0; q < want; q++) {
+          const [i, j] = pts[Math.floor(r() * pts.length)],
+            gx = v(i + 2, j) - v(i - 2, j),
+            gy = v(i, j - 2) - v(i, j + 2),
+            a = Math.atan2(gy, gx) + (n ? Math.PI : 0) + (r() - 0.5) * 0.9;
+          add(
+            (i + 0.5) * k,
+            b.H - (j + 0.5) * k,
+            a,
+            clamp(
+              big * (n ? 0.14 + 0.4 * r() * r() : 0.16 + 0.3 * r()),
+              9,
+              190,
+            ),
+            n ? 0.06 + 0.16 * r() : 0.12 * r(),
+          );
+        }
+      }
+    }
+    bake(b) {
+      // draws the feathers, a few per frame. False until the first picture is ready
+      const T = this.t,
+        P = b.P,
+        key = [
+          b.w,
+          b.h,
+          b.W,
+          b.H,
+          b.radius,
+          b.from,
+          P.scale,
+          P.seed,
+          b.mask ? b.mask.v : -1,
+        ].join();
+      if (key !== this.key) {
+        if (this.now && key !== this.next) {
+          this.next = key;
+          this.rest = 0;
+        }
+        this.rest += b.dt || 0.016;
+        if (!this.now || this.rest > 0.22 || b.still || forced) {
+          this.key = this.next = key;
+          this.start(b);
+        }
+      }
+      const j = this.job;
+      if (!j) return !!T.ice;
+      if (!use("frost-grow")) return !!T.ice;
+      b.uniforms(0);
+      tex(4, "uFerns", this.table.tex);
+      f4("uGap", ...j.gap);
+      i1("uBranches", j.branches);
+      i1("uTwigs", j.twigs);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, j.to.fbo);
+      gl.viewport(0, 0, j.to.w, j.to.h);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      const all = b.still || forced || cfg.sync;
+      do {
+        const n = Math.min(j.step, j.n - j.at);
+        i1("uFirst", j.at);
+        for (const [level, bits, many] of [
+          [0, 40, 1],
+          [1, 16, j.branches],
+          [2, 3, j.branches * j.twigs],
+        ]) {
+          i1("uLevel", level);
+          f1("uBits", bits);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * bits + 2, n * many);
+        }
+        j.at += n;
+      } while (all && j.at < j.n);
+      gl.disable(gl.DEPTH_TEST);
+      if (j.at >= j.n) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, j.to.fbo);
+        gl.framebufferRenderbuffer(
+          gl.FRAMEBUFFER,
+          gl.DEPTH_ATTACHMENT,
+          gl.RENDERBUFFER,
+          null,
+        );
+        gl.deleteRenderbuffer(j.depth);
+        drop(T.ice);
+        T.ice = j.to;
+        this.job = null;
+        this.v = (this.v || 0) + 1;
+        this.now = true;
+      }
+      return !!T.ice;
+    }
+    start(b) {
+      if (this.job) {
+        drop(this.job.to);
+        gl.deleteRenderbuffer(this.job.depth);
+        this.job = null;
+      }
+      const list = this.seeds(b),
+        rows = Math.max(1, Math.ceil((list.length * 2) / SHEET)),
+        data = new Float32Array(SHEET * 4 * rows),
+        top = Math.max(...list.map((s) => s[3]), 20);
+      list.forEach((s, i) => data.set(s, i * 8));
+      table(this.table, data, rows);
+      const S = Math.sqrt(b.P.scale),
+        d1 = clamp(top * 0.036, 4.2, 10.5) * S,
+        d2 = clamp(d1 * 0.46, 2.2, 4.4),
+        k = Math.min(
+          Math.min(window.devicePixelRatio || 1, 1.6),
+          Math.sqrt(1.6e6 / (b.W * b.H)),
+          4000 / b.W,
+          4000 / b.H,
+        ),
+        w = Math.max(4, Math.round(b.W * k)),
+        h = Math.max(4, Math.round(b.H * k)),
+        to = target(w, h, "rgba"),
+        depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+      gl.framebufferRenderbuffer(
+        gl.FRAMEBUFFER,
+        gl.DEPTH_ATTACHMENT,
+        gl.RENDERBUFFER,
+        depth,
+      );
+      gl.clearColor(gpu.float ? 2 : 1, 0, 0, 1);
+      gl.clearDepth(1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      this.job = {
+        to,
+        depth,
+        at: 0,
+        n: list.length,
+        step: 14,
+        branches: 2 * Math.ceil(top / d1),
+        twigs: 2 * Math.ceil((top * 0.44 * 1.25) / d2),
+        gap: [d1, d2, top * 1.62, 1 / k],
+      };
+    }
+    step(b, dt) {
+      if (!use("frost-melt") || !use("frost-grow")) return false;
+      const T = this.t,
+        P = b.P,
+        still = b.still,
+        v = b.vit.ptr,
+        r = (this.r = this.r || rng(b.id * 31 + 7)),
+        real = Math.min(b.dt || 0, 0.1),
+        [, , bb, bl] = b.bleed;
+      b.plain = bare(b);
+      if (!this.bake(b)) return false;
+      const want = P.fill,
+        gap = want - this.front;
+      if (still || (!this.lit && paused && !forced)) this.front = want;
+      else this.front += clamp(gap, -dt * 1.1, dt * (this.lit ? 0.34 : 0.3));
+      this.lit = true;
+      this.grows =
+        !still && Math.abs(gap) > 0.004
+          ? 1
+          : lerp(this.grows || 0, 0, 1 - Math.exp(-real * 2));
+      const w = Math.max(
+          8,
+          Math.round(b.W / clamp(Math.sqrt(b.W * b.H) / 190, 1.5, 5)),
+        ),
+        h = Math.max(8, Math.round((b.H * w) / b.W));
+      if (!T.melt || T.melt.w !== w || T.melt.h !== h) {
+        drop(T.melt);
+        drop(T.next);
+        T.melt = target(w, h, "rg");
+        T.next = target(w, h, "rg");
+      }
+      this.sun = [
+        bl +
+          b.w *
+            (0.5 +
+              0.2 * Math.sin(b.t * 0.047 + 1) +
+              (tilt.on && P.touch ? tilt.x * 0.35 : 0)),
+        bb + b.h * (0.3 + 0.1 * Math.sin(b.t * 0.061)),
+        Math.max(b.w * 0.3, b.h * 0.42, 40),
+      ];
+      if (!still && dt) {
+        const on = v.power > 0.05 && P.touch > 0,
+          size = clamp(Math.min(b.w, b.h) * 0.11, 13, 58);
+        if (!on) this.was = null;
+        // a tap breaks the ice, and it heals
+        const hit = tapped(this, b),
+          add = (x, y, power) => {
+            this.cracks.unshift({
+              x: bl + x * b.w,
+              y: bb + (1 - y) * b.h,
+              age: 0,
+              power,
+            });
+            this.cracks.length = Math.min(this.cracks.length, 3);
+          };
+        if (hit) add(hit[0], hit[1], 1);
+        for (const q of b.vit.flares)
+          if (!this.seen.has(q)) {
+            this.seen.add(q);
+            add(q.x, q.y, clamp(q.power * 0.7, 0.4, 1.4));
+          }
+        this.cracks = this.cracks.filter((c) => (c.age += dt) < 6);
+        // melted water gathers, hangs for a moment, and runs down in jerks
+        this.wait -= dt;
+        if (on && this.wait < 0 && this.drops.length < 12 && b.h > 70) {
+          this.wait = 0.28 + 0.7 * r();
+          const a = r() * 6.28;
+          this.drops.push({
+            x: v.x + Math.cos(a) * size * 0.7,
+            y: v.y - Math.abs(Math.sin(a)) * size * 0.8,
+            r: 1.7 + 2.3 * r(),
+            v: 0,
+            hold: 0.5 + 1.8 * r(),
+            age: 0,
+          });
+        }
+        for (const d of this.drops) {
+          d.age += dt;
+          d.hold -= dt;
+          if (d.hold < 0) {
+            d.v = lerp(d.v, 46 + 60 * r() * d.r, 1 - Math.exp(-dt * 5));
+            if (r() < dt * 1.3) {
+              d.hold = 0.1 + 0.5 * r();
+            }
+          } else d.v *= Math.exp(-dt * 9);
+          d.y -= d.v * dt;
+          d.x += Math.sin(d.y * 0.11 + d.r * 9) * d.v * dt * 0.1;
+        }
+        this.drops = this.drops.filter((d) => d.y > bb - 4 && d.age < 14);
+        if (on || this.drops.length || this.warm > 0) {
+          this.warm = on || this.drops.length ? 9 : this.warm - dt;
+          use("frost-melt");
+          b.uniforms(0);
+          tex(4, "uPrev", T.melt.tex);
+          const a = this.was || [v.x, v.y];
+          f4("uStroke", a[0], a[1], v.x, v.y);
+          f4(
+            "uWarm",
+            size * Math.sqrt(Math.max(P.touch, 0.2)),
+            on ? 7.5 * Math.min(v.power, 1) : 0,
+            real,
+            0.13,
+          );
+          this.beads(b);
+          into(T.next);
+          [T.melt, T.next] = [T.next, T.melt];
+          if (on) this.was = [v.x, v.y];
+        }
+      }
+      const quiet =
+        !P.speed &&
+        !this.warm &&
+        !this.cracks.length &&
+        Math.abs(gap) < 0.001 &&
+        !this.job &&
+        P.spread > 0.98 &&
+        b.palMix >= 1;
+      if (quiet && !still && !(paused && !forced)) {
+        const sig = [
+          b.W,
+          b.H,
+          b.pw,
+          b.ph,
+          b.palText,
+          b.radius,
+          b.bleedText,
+          b.plain,
+          this.v,
+          b.mask && b.mask.v,
+          ...Object.values(P),
+        ].join();
+        if (sig === this.still) return false;
+        this.still = sig;
+      } else this.still = "";
+      return true;
+    }
+    beads(b) {
+      const d = new Float32Array(48);
+      this.drops.forEach((q, i) =>
+        d.set([q.x, q.y, q.r * Math.min(q.age * 3, 1), q.v], i * 4),
+      );
+      const u = at("uDrop[0]");
+      if (u) gl.uniform4fv(u, d);
+    }
+    bind(b) {
+      // the front is bent a little, so that half the fill covers about half of the window
+      f1("uOwn", b.plain ? 0 : 1);
+      f1("uFront", this.front * (0.35 + 0.65 * this.front));
+      f1("uGrows", this.grows || 0);
+      f3("uSun", ...this.sun);
+      tex(4, "uIce", this.t.ice.tex);
+      tex(5, "uMelt", this.t.melt.tex);
+      this.beads(b);
+      const c = new Float32Array(12);
+      this.cracks.forEach((q, i) =>
+        c.set(
+          [
+            q.x,
+            q.y,
+            q.age * 1500 + 8,
+            q.power * Math.min(1, (6 - q.age) / 4.4),
+          ],
+          i * 4,
+        ),
+      );
+      const u = at("uCrack[0]");
+      if (u) gl.uniform4fv(u, c);
+    }
+    free() {
+      for (const k in this.t) drop(this.t[k]);
+      this.t = {};
+      if (this.job && gl) {
+        drop(this.job.to);
+        gl.deleteRenderbuffer(this.job.depth);
+        this.job = null;
+      }
+      if (this.table.tex && gl) gl.deleteTexture(this.table.tex);
+      this.table = {};
+    }
+  }
+  SIMS.frost = FrostSim;
+
+  function plainWinter(b) {
+    // without WebGL: one still picture of the same thing
+    const c = b.canvas,
+      x = b.ctx,
+      P = b.P,
+      W = b.W,
+      H = b.H,
+      [t, , , l] = b.bleed,
+      w = b.w,
+      h = b.h,
+      what = b.name,
+      key = [what, b.palText, W, H, b.from, P.fill, P.seed, P.heat].join();
+    if (b.from === FROM.text) {
+      c.style.opacity = "0";
+      return;
+    }
+    if (key === b.drawn) return;
+    b.drawn = key;
+    c.width = Math.max(1, Math.round(W));
+    c.height = Math.max(1, Math.round(H));
+    const many = what === "fireworks" && hues(b.palText),
+      r = rng(Math.floor(P.seed) + 5),
+      own = bare(b),
+      shades = new Map();
+    const col = (i, a = 1, n = b.palText) => {
+        let p = shades.get(n);
+        if (!p) shades.set(n, (p = ramp(n)));
+        return `rgba(${p[i * 4]},${p[i * 4 + 1]},${p[i * 4 + 2]},${a})`;
+      },
+      box = () => {
+        x.beginPath();
+        if (x.roundRect)
+          x.roundRect(l, t, w, h, Math.min(b.radius, w / 2, h / 2));
+        else x.rect(l, t, w, h);
+      };
+    x.save();
+    box();
+    x.clip();
+    if (own) {
+      const g = x.createLinearGradient(0, t, 0, t + h);
+      g.addColorStop(0, col(what === "fireworks" ? 0 : 6));
+      g.addColorStop(1, col(what === "fireworks" ? 4 : 34));
+      x.fillStyle = g;
+      x.fillRect(l, t, w, h);
+    }
+    if (what === "fireworks") {
+      const size = Math.min(w, h);
+      [
+        [0.24, 0.3, 0.3],
+        [0.72, 0.26, 0.24],
+        [0.5, 0.52, 0.19],
+      ].forEach(([u, v, s], k) => {
+        const R = size * s * P.scale,
+          n = many ? many[(k + 1) % many.length] : b.palText;
+        x.lineWidth = Math.max(1, R * 0.014);
+        x.lineCap = "round";
+        for (let i = 0; i < 90; i++) {
+          const a = r() * 6.283,
+            q = Math.sqrt(r()),
+            e = R * q,
+            X = l + w * u,
+            Y = t + h * v;
+          x.strokeStyle = col(
+            many ? (PALETTES[n] ? 170 : 255) : 120 + k * 45,
+            0.35 + 0.65 * r(),
+            n,
+          );
+          x.beginPath();
+          x.moveTo(
+            X + Math.cos(a) * e * 0.72,
+            Y + Math.sin(a) * e * 0.72 + e * 0.02,
+          );
+          x.lineTo(X + Math.cos(a) * e, Y + Math.sin(a) * e + e * 0.09);
+          x.stroke();
+        }
+      });
+    } else if (what === "snow") {
+      for (
+        let i = 0, n = clamp(((w * h) / 420) * P.heat, 12, 1500);
+        i < n;
+        i++
+      ) {
+        x.fillStyle = col(200, 0.25 + 0.65 * r());
+        x.beginPath();
+        x.arc(l + r() * w, t + r() * h, 0.6 + 1.7 * Math.pow(r(), 3), 0, 7);
+        x.fill();
+      }
+      if (h >= FLOOR && P.depth > 0) {
+        x.fillStyle = col(232);
+        x.beginPath();
+        x.moveTo(l, t + h);
+        for (let i = 0; i < w + 8; i += 8)
+          x.lineTo(
+            l + Math.min(i, w),
+            t +
+              h -
+              clamp(h * 0.13, 10, 90) *
+                P.depth *
+                P.fill *
+                (0.62 + 0.28 * wobble(i / (h * 0.4) + P.seed)),
+          );
+        x.lineTo(l + w, t + h);
+        x.fill();
+      }
+    } else {
+      const e = Math.min(w, h) * 0.34 * P.fill;
+      for (let i = 0, n = clamp((w + h) / 5, 24, 420); i < n; i++) {
+        const s = r() * 2 * (w + h),
+          [X, Y, A] =
+            s < w
+              ? [s, 0, 1.571]
+              : s < w + h
+                ? [w, s - w, 3.1416]
+                : s < 2 * w + h
+                  ? [s - w - h, h, -1.571]
+                  : [0, s - 2 * w - h, 0];
+        let a = A + (r() - 0.5) * 1.3,
+          px = l + X,
+          py = t + Y;
+        const L = e * (0.25 + r());
+        x.strokeStyle = col(205, 0.3 + 0.4 * r());
+        x.lineWidth = 1;
+        x.beginPath();
+        x.moveTo(px, py);
+        for (let k = 0; k < 9; k++) {
+          const q = L / 9;
+          a += (r() - 0.5) * 0.14;
+          px += Math.cos(a) * q;
+          py += Math.sin(a) * q;
+          x.lineTo(px, py);
+          for (const d of [-1, 1]) {
+            const z = L * 0.22 * (1 - k / 9);
+            x.moveTo(px, py);
+            x.lineTo(px + Math.cos(a + d) * z, py + Math.sin(a + d) * z);
+            x.moveTo(px, py);
+          }
+        }
+        x.stroke();
+      }
+    }
+    x.restore();
+    c.style.opacity = "1";
+  }
+
   /* ───────────────────────── 7  Masks ───────────────────────── */
   // Children of a burning element can take part. The kit reads their shape from the DOM:
-  //   .phlo-fuel   burns, or is written in stars (red channel)        .phlo-break  stays calm behind it (green)
-  //   .phlo-solid  fire, water or gas flows around it, it throws a shadow in smoke and fog, it stands out of gold, and starlight catches its edge
+  //   .phlo-fuel   burns, or is written in stars or sparks, or made of snow or ice (red channel)        .phlo-break  stays calm behind it (green)
+  //   .phlo-solid  fire, water or gas flows around it, it throws a shadow in smoke and fog, it stands out of gold, starlight and fireworks catch its edge, snow settles on it, and frost grows from it
   //   .phlo-etch   pressed or engraved into the surface, or lying under it        .phlo-float  drifts on water
 
   const ROLES = {
@@ -4369,12 +6710,16 @@ void main(){
       c.globalCompositeOperation = "source-in";
       c.fillStyle = color;
       c.fillRect(0, 0, t.width, t.height);
-      try {
-        c.getImageData(0, 0, 1, 1);
-      } catch (e) {
-        this.ink = null;
-        return false;
-      } // a picture from another site cannot be read, so it stays as it is
+      const id = img.currentSrc || img.src,
+        seen = this.mine || (this.mine = new Set());
+      if (!seen.has(id))
+        try {
+          c.getImageData(0, 0, 1, 1);
+          seen.add(id);
+        } catch (e) {
+          this.ink = null;
+          return false;
+        } // a picture from another site cannot be read, so it stays as it is
       cx.drawImage(t, x, y, w, h);
       return true;
     }
@@ -4700,8 +7045,13 @@ void main(){
       const def = (this.def = EFFECTS[name]);
       let layer = get("-layer");
       if (!/^(front|back|both)$/.test(layer))
-        layer = def.gas && PICTURE.test(this.host.tagName) ? "front" : "back";
-      if (layer === "both" && (!def.gas || this.void))
+        layer =
+          (def.gas || def.both || def.over) && PICTURE.test(this.host.tagName)
+            ? "front"
+            : def.both
+              ? "both"
+              : "back";
+      if (layer === "both" && ((!def.gas && !def.both) || this.void))
         layer = def.gas ? "front" : "back";
       if (layer !== this.layer) {
         this.layer = layer;
@@ -5049,6 +7399,7 @@ void main(){
     fallback() {
       // no WebGL: a still picture in the right colours
       if (this.def.sim === "sky") return plainSky(this);
+      if (/^(show|snow|frost)$/.test(this.def.sim)) return plainWinter(this);
       const c = this.canvas,
         x = this.ctx,
         w = this.w,
@@ -5415,8 +7766,8 @@ ${Object.keys(EFFECTS)
   .phlo-live.phlo-now-gold :is(.phlo-etch, .phlo-solid).phlo-box { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
   .phlo-live.phlo-now-gold .phlo-shaped { opacity: 0 !important; }
   .phlo-live:is(.phlo-now-plasma, .phlo-now-water) .phlo-etch, .phlo-live.phlo-now-inferno .phlo-solid:not(.phlo-box, button, a, input) { color: transparent !important; }
-  .phlo-live:is(.phlo-now-stars, .phlo-now-space).phlo-by-text, .phlo-live:is(.phlo-now-stars, .phlo-now-space) .phlo-fuel:not(.phlo-box) { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }
-  .phlo-live:is(.phlo-now-stars, .phlo-now-space) .phlo-fuel.phlo-shaped { opacity: 0 !important; }
+  .phlo-live:is(.phlo-now-stars, .phlo-now-space, .phlo-now-fireworks, .phlo-now-snow, .phlo-now-frost).phlo-by-text, .phlo-live:is(.phlo-now-stars, .phlo-now-space, .phlo-now-fireworks, .phlo-now-snow, .phlo-now-frost) .phlo-fuel:not(.phlo-box) { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }
+  .phlo-live:is(.phlo-now-stars, .phlo-now-space, .phlo-now-fireworks, .phlo-now-snow, .phlo-now-frost) .phlo-fuel.phlo-shaped { opacity: 0 !important; }
   @media (prefers-reduced-motion: reduce) { .phlo-on:is(:hover, :focus, :focus-within) > .phlo-front { opacity: 0 !important; } }
   @media (forced-colors: active) { .phlo-canvas { display: none !important; } .phlo-live, .phlo-live :is(.phlo-etch, .phlo-solid, .phlo-fuel) { color: CanvasText !important; -webkit-text-fill-color: CanvasText !important; } }
 }`;
@@ -5570,7 +7921,7 @@ ${Object.keys(EFFECTS)
   }
 
   const Phlogiston = {
-    version: "1.4.0",
+    version: "1.5.0",
     /** Set elements alight. target: selector, element or list. options: an effect name, or { effect, palette, heat, … } */
     attach(target, options = {}) {
       const o = typeof options === "string" ? { effect: options } : options;
@@ -5648,7 +7999,7 @@ ${Object.keys(EFFECTS)
       if (o.quality && o.quality !== "auto") quality = +o.quality;
       wake();
     },
-    /** Let a tilted phone move the light on gold and steer the stars. Call it from a tap, because some phones ask first. Resolves to true once the sensor answers. */
+    /** Let a tilted phone move the light on gold and behind frost, steer the stars, and blow the snow about. Call it from a tap, because some phones ask first. Resolves to true once the sensor answers. */
     async tilt(on = true) {
       removeEventListener("deviceorientation", leaned);
       tilt.on = false;

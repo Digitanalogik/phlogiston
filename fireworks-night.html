@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fireworks</title>
+    <script src="phlogiston.js" defer></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #05080c;
+        color: #fff;
+        font:
+          18px/1.5 system-ui,
+          sans-serif;
+      }
+
+      /* New Year over a still lake. The pointer is a sparkler, and a click launches a rocket. */
+      .show {
+        --phlo: fireworks;
+        --phlo-palette: zen; /* silver, seal red and cold light. Try gala, or a list: strontium, silver, copper */
+        --phlo-finish: mirror; /* still water along the lower edge */
+        --phlo-depth: 1.1; /* how high the water stands */
+        --water: 26.4%; /* 24% of the height, times the depth */
+        transition: --phlo-heat 1s;
+        position: relative;
+        min-height: 100vh;
+        min-height: 100svh;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 28px;
+        overflow: hidden;
+        padding: 24px;
+        background: linear-gradient(
+          #030608,
+          #0d151b 45%,
+          #263743 73.6%,
+          #060b0f 0
+        );
+      }
+      .show.finale {
+        --phlo-heat: 2;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(72px, 21vw, 330px);
+        font-weight: 900;
+        line-height: 0.85;
+        letter-spacing: -0.04em;
+      }
+      p {
+        margin: 0;
+        max-width: 44ch;
+        text-align: center;
+        text-wrap: balance;
+        font-weight: 600;
+      }
+      .show h1 {
+        font-size: clamp(96px, 27vw, 420px);
+      }
+      .show p {
+        text-shadow: 0 1px 10px #000;
+      }
+
+      /* The scene behind the show: hills in the mist, their mirror image, and a few lines of light. */
+      .hills {
+        position: absolute;
+        z-index: -2;
+        left: 0;
+        bottom: var(--water);
+        width: 100%;
+        height: 30%;
+      }
+      .hills.mirrored {
+        bottom: auto;
+        top: calc(100% - var(--water));
+        height: 16%;
+        transform: scaleY(-1);
+        opacity: 0.45;
+      }
+      .show::before {
+        content: "";
+        position: absolute;
+        inset: 0 0 var(--water);
+        z-index: -2;
+        opacity: 0.5;
+        background:
+          linear-gradient(transparent, #81e0ed) 85% 0 / 2px 100% no-repeat,
+          linear-gradient(transparent 30%, #20d0e5) 87% 0 / 1px 100% no-repeat,
+          linear-gradient(transparent 45%, #dfe8ef) 11% 0 / 1px 100% no-repeat;
+      }
+
+      button {
+        appearance: none;
+        border: 2px solid #dfe8ef;
+        border-radius: 99px;
+        background: #05080c;
+        color: #fff;
+        font:
+          700 18px system-ui,
+          sans-serif;
+        padding: 16px 32px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #dfe8ef;
+        color: #05080c;
+      }
+      button:focus-visible {
+        outline: 3px solid #81e0ed;
+        outline-offset: 4px;
+      }
+
+      /* With no spread the show waits, and only a press sets it off. The bleed gives the rockets room to rise. */
+      .send {
+        --phlo: fireworks;
+        --phlo-spread: 0;
+        --phlo-bleed: 260px min(200px, 30vw) 40px;
+        border-color: #b7242a;
+        background: #b7242a;
+      }
+      .send:hover {
+        background: #d1323a;
+        color: #fff;
+      }
+      .ui {
+        display: grid;
+        justify-items: center;
+        gap: 28px;
+        padding: 280px 24px 120px;
+      }
+
+      .crumbs {
+        position: fixed;
+        top: 24px;
+        left: 24px;
+        z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        text-shadow: 0 1px 8px #000;
+      }
+      .crumbs a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .crumbs a:hover,
+      .crumbs a:focus-visible {
+        text-decoration: underline;
+      }
+      .crumb-sep {
+        opacity: 0.6;
+      }
+      .crumb-current {
+        opacity: 0.85;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="index.html">← All effects</a>
+      <span class="crumb-sep" aria-hidden="true">/</span>
+      <span class="crumb-current" aria-current="page">Fireworks</span>
+      <span class="crumb-sep" aria-hidden="true">·</span>
+      <a
+        href="https://github.com/Digitanalogik/phlogiston/blob/main/fireworks-night.html"
+        target="_blank"
+        rel="noopener noreferrer"
+        >View source ↗</a
+      >
+    </nav>
+    <main>
+      <header class="show">
+        <svg
+          class="hills"
+          viewBox="0 -200 1200 200"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="far" x2="0" y2="1">
+              <stop stop-color="#30414f" />
+              <stop offset="1" stop-color="#4b5f6e" />
+            </linearGradient>
+            <linearGradient id="mid" x2="0" y2="1">
+              <stop stop-color="#141f28" />
+              <stop offset="1" stop-color="#33444f" />
+            </linearGradient>
+          </defs>
+          <g id="ridges">
+            <path
+              fill="url(#far)"
+              d="M0 0L0 -19L19 -47L38 -65L56 -62L75 -62L94 -58L112 -66L131 -75L150 -56L169 -66L188 -50L206 -50L225 -34L244 -41L262 -37L281 -46L300 -63L319 -44L338 -38L356 -38L375 -47L394 -40L412 -50L431 -55L450 -51L469 -43L488 -39L506 -50L525 -50L544 -53L562 -58L581 -76L600 -81L619 -85L638 -80L656 -79L675 -93L694 -80L712 -75L731 -85L750 -81L769 -82L788 -84L806 -96L825 -90L844 -84L862 -82L881 -70L900 -77L919 -80L938 -77L956 -70L975 -50L994 -51L1012 -65L1031 -61L1050 -80L1069 -83L1088 -96L1106 -111L1125 -100L1144 -95L1162 -73L1181 -46L1200 -43L1200 0z"
+            />
+            <path
+              fill="url(#mid)"
+              d="M0 0L0 -24L19 -51L38 -49L56 -75L75 -97L94 -107L112 -106L131 -112L150 -131L169 -153L188 -154L206 -152L225 -143L244 -147L262 -133L281 -127L300 -108L319 -85L338 -70L356 -59L375 -54L394 -49L412 -52L431 -41L450 -39L469 -31L488 -32L506 -32L525 -36L544 -37L562 -37L581 -32L600 -35L619 -34L638 -31L656 -33L675 -37L694 -36L712 -38L731 -49L750 -56L769 -63L788 -72L806 -70L825 -73L844 -73L862 -74L881 -85L900 -89L919 -83L938 -92L956 -112L975 -114L994 -117L1012 -141L1031 -142L1050 -132L1069 -133L1088 -116L1106 -77L1125 -62L1144 -63L1162 -48L1181 -47L1200 -53L1200 0z"
+            />
+            <path
+              fill="#070c11"
+              d="M0 0L0 -48L19 -51L38 -47L56 -42L75 -34L94 -30L112 -27L131 -29L150 -27L169 -15L188 -11L206 -9L225 -14L244 -16L262 -21L281 -22L300 -18L319 -18L338 -23L356 -21L375 -24L394 -23L412 -26L431 -24L450 -25L469 -22L488 -21L506 -19L525 -17L544 -18L562 -18L581 -16L600 -15L619 -15L638 -16L656 -16L675 -17L694 -20L712 -23L731 -26L750 -26L769 -30L788 -33L806 -36L825 -43L844 -44L862 -50L881 -54L900 -55L919 -57L938 -55L956 -56L975 -49L994 -43L1012 -43L1031 -43L1050 -42L1069 -44L1088 -35L1106 -42L1125 -48L1144 -55L1162 -49L1181 -45L1200 -52L1200 0z"
+            />
+          </g>
+        </svg>
+        <svg
+          class="hills mirrored"
+          viewBox="0 -200 1200 200"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <use href="#ridges" />
+        </svg>
+        <h1 aria-label="2027">
+          <span class="phlo-fuel">202</span><span class="phlo-fuel">7</span>
+        </h1>
+        <p class="phlo-break">
+          Your pointer is a sparkler. Click or tap to launch a rocket.
+        </p>
+        <button class="last" type="button">Grand finale</button>
+      </header>
+      <section class="ui">
+        <p>A button can keep its fireworks until it is pressed.</p>
+        <button class="send" type="button">Celebrate</button>
+      </section>
+    </main>
+    <script>
+      // The finale is one CSS property: more heat, for eight seconds.
+      const show = document.querySelector(".show");
+      let timer;
+      document.querySelector(".last").addEventListener("click", () => {
+        show.classList.add("finale");
+        clearTimeout(timer);
+        timer = setTimeout(() => show.classList.remove("finale"), 8000);
+      });
+    </script>
+  </body>
+</html>
