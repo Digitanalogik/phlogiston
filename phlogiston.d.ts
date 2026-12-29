@@ -11,6 +11,8 @@ export type PhloEffect =
   | "aurora"
   | "corona"
   | "gold"
+  | "stars"
+  | "space"
   | "none"
   | (string & {});
 export type PhloPalette =
@@ -48,6 +50,9 @@ export type PhloPalette =
   | "gold"
   | "rose"
   | "silver"
+  | "starlight"
+  | "orion"
+  | "hubble"
   | "mono"
   | (string & {});
 
@@ -98,7 +103,7 @@ export interface PhloSpot {
 export interface PhloHandle {
   readonly element: Element;
   set(options: PhloOptions): PhloHandle;
-  /** A burst at a point, 0..1 from the top left. */
+  /** A burst at a point, 0..1 from the top left. In stars it is a leap ahead, in space a nova. */
   flare(x?: number, y?: number, power?: number, seconds?: number): PhloHandle;
   /** Read the shapes of fuel, breaks, solids and etched text again. */
   refresh(): PhloHandle;
@@ -152,7 +157,7 @@ export interface PhlogistonApi {
     observe?: boolean;
   }): void;
   tick(ms?: number): void;
-  /** Let a tilted phone move the light on gold. Call it from a tap. Resolves to false if there is no sensor or no permission. */
+  /** Let a tilted phone move the light on gold and steer the stars. Call it from a tap. Resolves to false if there is no sensor or no permission. */
   tilt(on?: boolean): Promise<boolean>;
   /** 256 RGBA steps of a palette. */
   ramp(palette: string): Uint8Array;

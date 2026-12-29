@@ -1,8 +1,8 @@
 # Phlogiston
 
-Fire, plasma, water, smoke and gold that live inside HTML elements. One JavaScript file, no runtime dependencies.
+Fire, plasma, water, smoke, gold and stars that live inside HTML elements. One JavaScript file, no runtime dependencies.
 
-Try the [interactive gallery](./index.html) — or the [live gallery](https://demo.viest.in/) — which demos every built-in effect: [starter](./starter.html) (fire and plasma), [fog](./fog-hero.html), [gold](./gold-nameplate.html), [water](./sea-background.html), [inferno](./inferno-hero.html), [lava](./lava-field.html), [magma](./magma-crust.html), [arc](./arc-frame.html), [aurora](./aurora-sky.html), [corona](./corona-star.html), and [smoke](./smoke-steam.html).
+Try the [interactive gallery](./index.html) — or the [live gallery](https://demo.viest.in/) — which demos every built-in effect: [starter](./starter.html) (fire and plasma), [fog](./fog-hero.html), [gold](./gold-nameplate.html), [water](./sea-background.html), [inferno](./inferno-hero.html), [lava](./lava-field.html), [magma](./magma-crust.html), [arc](./arc-frame.html), [aurora](./aurora-sky.html), [corona](./corona-star.html), [smoke](./smoke-steam.html), [stars](./star-field.html), and [space](./deep-space.html).
 
 ## Quick start
 
@@ -50,6 +50,8 @@ By default, the effect is drawn behind the element's content and inside its box 
 | `aurora`  | Curtains of coloured light and stars; night skies and heroes               |
 | `corona`  | A small glowing star; badges, orbs and space-themed elements               |
 | `gold`    | Pointer-lit metal relief; nameplates, medals and buttons                   |
+| `stars`   | A flight through a star field up to warp speed; heroes and navigation      |
+| `space`   | A nebula lit by one star, or a whole galaxy; backgrounds and cards         |
 | `none`    | Disables the effect                                                        |
 
 Every effect can use a custom palette. The examples below show how to choose where an effect is fed and how to keep important content readable.
@@ -70,6 +72,8 @@ Defaults when `--phlo-palette` or `--phlo-from` is not set (the last column is t
 | `aurora`  | `aurora`        | `all`        | 0.7              |
 | `corona`  | `solar`         | `edges`      | 1                |
 | `gold`    | `gold`          | `all`        | 1                |
+| `stars`   | `starlight`     | `center`     | 1                |
+| `space`   | `orion`         | `all`        | 1                |
 | `none`    | —               | —            | —                |
 
 ## Ways to attach it
@@ -96,16 +100,16 @@ Set these custom properties on the element that should contain the effect. Numer
 | `--phlo-speed`      | `1` (0–8)               | How quickly effect time runs; `0` freezes time-based motion, while pointer interaction can still respond                    |
 | `--phlo-scale`      | `1` (0.1–12)            | Size of the effect's features                                                                                               |
 | `--phlo-spread`     | `1` (0–1)               | Base area that is awake; `0` leaves hotspots and pointer activity                                                           |
-| `--phlo-fill`       | `1` (0–1)               | Effect-specific progress or reach: water and fog advancement, gold's torn-leaf edge, and other fill masks                   |
+| `--phlo-fill`       | `1` (0–1)               | Effect-specific progress or reach: water and fog, gold's torn-leaf edge, words gathering from stars, and other fill masks   |
 | `--phlo-layer`      | `back` for most effects | Draw `back`, `front`, or `both` where supported; smoke and fog can use `both`                                               |
 | `--phlo-glass`      | `0` (0–1)               | Thick glass in front of the effect                                                                                          |
-| `--phlo-touch`      | `1` (0–3)               | Pointer response; on gold, `0` fixes the lamp                                                                               |
+| `--phlo-touch`      | `1` (0–3)               | Pointer response; on gold, `0` fixes the lamp; in space, it sets the size of the black hole                                 |
 | `--phlo-calm`       | `1` (0–1)               | Strength of the calm areas created by `.phlo-break`                                                                         |
-| `--phlo-sparks`     | `1` (0–4)               | Sparks, raindrops, dust, or gold glints, depending on the effect                                                            |
+| `--phlo-sparks`     | `1` (0–4)               | Sparks, raindrops, dust, gold glints, or shooting stars, depending on the effect                                            |
 | `--phlo-pixel`      | `1` (1–64)              | Size of one drawn pixel in CSS pixels, for a retro look                                                                     |
 | `--phlo-colors`     | `0` (0–32768)           | Colour quantization: `0` is off; common choices are `64`, `216`, and `4096`                                                 |
 | `--phlo-resolution` | `1` (0.1–3)             | Render density multiplier                                                                                                   |
-| `--phlo-seed`       | `0` (-1000000–1000000)  | A repeatable variation                                                                                                      |
+| `--phlo-seed`       | `0` (-1000000–1000000)  | A repeatable variation; in space, every number is another sky                                                               |
 | `--phlo-bleed`      | `0`                     | Room outside the element, using one to four CSS lengths in the usual top/right/bottom/left shorthand, such as `40px 12px 0` |
 | `--phlo-finish`     | `satin`                 | Gold surface: `satin`, `mirror`, `brushed`, `spun`, `hammered`, or `leaf`                                                   |
 | `--phlo-depth`      | `1` (-3–3)              | How far gold relief stands out; negative values sink in                                                                     |
@@ -138,6 +142,7 @@ neon argon krypton xenon radon hydrogen titanium workbench vga aurora solar mono
 sea sunset lagoon mercury
 ash mist iodine bromine chlorine ink
 gold rose silver
+starlight orion hubble
 ```
 
 A palette can also be a Kelvin temperature (`1900k`) or a list of CSS colours. Positioned colour stops are supported, for example `#000 0%, #f40 60%, #fff 100%`. Register your own named palettes with `Phlogiston.palette()` in the JavaScript API section.
@@ -149,7 +154,7 @@ Give children of an effect host a role class to shape how the effect interacts w
 | Class         | Meaning                                                                                                                                           |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.phlo-break` | Keep the area calm behind this child so text stays readable. A tide flows around it, and fog thins out                                            |
-| `.phlo-fuel`  | Make this child a source of fire or smoke                                                                                                         |
+| `.phlo-fuel`  | Make this child a source of fire or smoke, or write it in stars                                                                                   |
 | `.phlo-solid` | Block fire, water, or gas flow; cast a shadow in smoke and fog; stand out of gold. In `inferno`, flames flow around it and heat it until it glows |
 | `.phlo-etch`  | Press plasma text into the surface, place water text below the waves, or engrave gold text                                                        |
 | `.phlo-float` | Let a water child drift, rock, or strand like a beach object                                                                                      |
@@ -351,6 +356,94 @@ The element's own `border-style` shapes the edge, as wide as the border:
 
 [`gold-nameplate.html`](./gold-nameplate.html) is a complete page.
 
+## Stars and space
+
+`stars` is a flight through single stars. `space` is a picture of a nebula with one star shining through its clouds. Words and planets work in both.
+
+```css
+.hero {
+  --phlo: stars;
+  transition: --phlo-speed 0.7s;
+}
+.hero.warp {
+  --phlo-speed: 8;
+} /* add this class for warp speed */
+.button {
+  --phlo: stars;
+  --phlo-speed: 4;
+  --phlo-bleed: 70px;
+} /* stars fly out of the button */
+#navbar {
+  --phlo: stars;
+  --phlo-from: right;
+} /* a side-scrolling star field */
+.card {
+  --phlo: space;
+  --phlo-palette: hubble;
+  --phlo-seed: 7;
+} /* a nebula: every seed is another sky */
+.badge {
+  --phlo: space;
+  --phlo-from: center;
+} /* a galaxy that turns */
+h1 {
+  --phlo: space;
+  --phlo-from: text;
+  --phlo-bleed: 0 20px;
+} /* letters filled with space */
+```
+
+`--phlo-from` decides where the stars come from, and where the light comes from:
+
+| `--phlo-from`                 | `stars`                                                         | `space`                        |
+| ----------------------------- | --------------------------------------------------------------- | ------------------------------ |
+| `center`                      | Straight ahead (default)                                        | A whole galaxy                 |
+| `left` `right` `top` `bottom` | Past you from that side, near ones faster than far ones         | The star shines from that side |
+| `edges`                       | Backwards                                                       | As `all`                       |
+| `all`                         | A night sky that turns; at higher speeds the stars draw circles | A nebula (default)             |
+| `text`                        | The element's own words, written in stars                       | Its letters, filled with space |
+
+The star field has no sky of its own if the element has a background: the stars shine in front of it. Without one, the sky is black. Give an element some `--phlo-bleed`, and the stars fly out of it.
+
+### Words, logos and planets
+
+A child with the class `.phlo-fuel`, a word or an SVG logo, is written in stars. `--phlo-fill` says how many of them have arrived, so a title can gather from the sky with nothing but CSS:
+
+```css
+.hero {
+  --phlo: stars;
+  animation: gather 2.8s both;
+}
+@keyframes gather {
+  from {
+    --phlo-fill: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero {
+    animation: none;
+  }
+}
+```
+
+```html
+<header class="hero">
+  <h1 class="phlo-fuel">HELLO</h1>
+</header>
+```
+
+This needs large letters. A child with the class `.phlo-solid` stands in front of the light, which catches its edge: make a word or a round element black, and it becomes an eclipse or a planet.
+
+### Pointer, taps and novas
+
+- In `stars`, the pointer steers, and a click or a tap leaps ahead. In `space`, the pointer is a small black hole that bends the light behind it, and a click sets off a nova that lights up the clouds as its light rolls out.
+- `flare()` does the same from script, for example `Phlogiston.get(".hero").flare(0.3, 0.4)`.
+- `--phlo-touch: 0` turns off the pointer, the taps and the tilt. `--phlo-sparks` sets how many shooting stars cross the sky; there are none when you fly straight ahead.
+- On phones, `await Phlogiston.tilt()` lets the way the phone is held steer the stars.
+- The nebula is worked out once and then only lit. With `--phlo-speed: 0` it is a still texture, which is drawn once and then costs nothing until something changes.
+
+[`star-field.html`](./star-field.html) and [`deep-space.html`](./deep-space.html) are complete pages.
+
 ## JavaScript API
 
 The global `Phlogiston` object controls all attached elements. With a bundler, include it once for its side effect:
@@ -381,7 +474,7 @@ card.destroy();
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `element`                         | The host element (read-only)                                                                                                         |
 | `set(options)`                    | Update options and return the handle for chaining                                                                                    |
-| `flare(x?, y?, power?, seconds?)` | Add a burst; `x` and `y` are 0–1 from the top left, with defaults `0.5`, `0.5`, `1.6`, and `1.1`                                     |
+| `flare(x?, y?, power?, seconds?)` | Add a burst at `x`, `y`, 0–1 from the top left; defaults `0.5`, `0.5`, `1.6`, `1.1`. It is a leap in `stars`, a nova in `space`      |
 | `refresh()`                       | Mark shapes, fuel, breaks, solids, and etched text for rebuilding; returns the handle                                                |
 | `inspect()`                       | Return `effect`, `breath`, `hotspots`, `pointer`, and `rendered`; positions and sizes are in pixels, or `null` before initialization |
 | `destroy()`                       | Remove the effect, its canvases, and the inline `--phlo` property                                                                    |
@@ -409,7 +502,7 @@ For `inspect()`, each hotspot and the pointer have `{ x, y, r, power }`; `x` and
 | `check(glsl)`              | Compile GLSL without attaching it; returns `null` on success or an error message |
 | `config(options)`          | Change quality, resolution caps, or DOM observation                              |
 | `tick(ms?)`                | Advance time manually for tests or recording; defaults to `16.7` ms              |
-| `tilt(on?)`                | Enable or disable phone tilt for gold; returns a `Promise<boolean>`              |
+| `tilt(on?)`                | Enable or disable phone tilt for gold and stars; returns a `Promise<boolean>`    |
 | `ramp(palette)`            | Return a `Uint8Array` containing 256 RGBA palette steps                          |
 
 `stats.elements` counts attached hosts, `stats.awake` counts visible effects that are not `none`, and `stats.quality` is the current render quality. `stats.webgl` is `true` or `false` after initialization and `null` before it; `stats.float` reports floating-point render support.
@@ -525,6 +618,7 @@ The shader source is wrapped with WebGL 2 GLSL ES 3.00 declarations, so do not a
 - With `prefers-reduced-motion: reduce`, effects render as still pictures and floating children stay where you put them. Front fog covers are hidden on hover, focus, or focus-within so keyboard and pointer users can reveal content.
 - In forced-colors mode, the canvas is hidden and system text colours are restored. Keep a sensible `color` and `background` fallback for browsers without WebGL as well.
 - Large, fast changes in brightness can trigger seizures in some people. The built-in effects avoid full flashes, but high heat and speed can still produce rapid changes. Keep brightness changes gentle, honor reduced-motion preferences, and test your particular combination rather than treating the built-ins as a photosensitivity guarantee.
+- A fast star flight can make some people feel unwell. Keep warp speed short, and let people start it themselves.
 - For an interactive reveal, use a native button or link and a visible focus state, as shown in [Smoke and fog](#smoke-and-fog).
 
 ### Performance and fallback
@@ -549,7 +643,8 @@ The shader source is wrapped with WebGL 2 GLSL ES 3.00 declarations, so do not a
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | No effect appears                            | Confirm that `phlogiston.js` loaded and the element matches a CSS rule, `.phlo-*` class, `[data-phlo]`, or inline `--phlo`. Run `Phlogiston.scan()` and inspect `Phlogiston.stats.webgl`. |
 | Only a static gradient appears               | WebGL 2 may be unavailable. Check the browser/GPU settings and `Phlogiston.stats.webgl`; the gradient is the fallback.                                                                    |
-| Text disappears or looks different           | Gold and some plasma/water roles intentionally make live lettering transparent. Keep semantic content and fallback colours, and use `.phlo-break` for important readable labels.          |
+| Text disappears or looks different           | Gold, stars, space and some plasma/water roles intentionally make lettering transparent. Keep semantic content and fallback colours, and use `.phlo-break` for important readable labels. |
+| No stars on a light element                  | Stars shine in front of the element's own background. Make it dark, or remove it to get a black sky.                                                                                      |
 | Flames are clipped                           | Give the host and its ancestors `overflow: visible`, and allow enough `--phlo-bleed` for the flames.                                                                                      |
 | The page scrolls horizontally                | Bleed can extend beyond the viewport. Reduce it or use `overflow-x: clip` on an outer wrapper, checking that clipping does not cut off the desired effect.                                |
 | New elements or changed shapes do not update | Call `Phlogiston.scan()` for new elements/styles and `handle.refresh()` after changing role classes or artwork.                                                                           |

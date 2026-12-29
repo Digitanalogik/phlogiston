@@ -1,6 +1,6 @@
 /*!
- * Phlogiston 1.3.1
- * Fire, plasma, water, smoke and gold that live inside HTML elements. No dependencies.
+ * Phlogiston 1.4.0
+ * Fire, plasma, water, smoke, gold and stars that live inside HTML elements. No dependencies.
  * Licensed under the Apache License, Version 2.0. See LICENSE.
  *
  *   <script src="phlogiston.js" defer></script>
@@ -14,7 +14,7 @@
  *   3  Shader library    noise, zones and life support shared by every effect
  *   4  Effects           one GLSL function each
  *   5  Simulations       fire (feedback), inferno (fluid), water (waves and tide), smoke and fog (fluid, light, particles),
- *                       gold (a relief made from the page's own shapes)
+ *                       gold (a relief made from the page's own shapes), stars and space (single stars, and a nebula lit by one of them)
  *   6  GPU               one shared WebGL 2 context for the whole page
  *   7  Masks             fuel, firebreaks, solids and etched text, read from the DOM
  *   8  Vitals            breath, wandering hotspots, touch
@@ -42,11 +42,11 @@
     speed: [1, 0, 8], // how fast time runs
     scale: [1, 0.1, 12], // size of the features
     spread: [1, 0, 1], // 1: alive everywhere, 0: only around hotspots and touch
-    fill: [1, 0, 1], // progress, from the left; for water and fog, how far they reach; gold ends in torn leaf
+    fill: [1, 0, 1], // progress, from the left; for water and fog, how far they reach; gold ends in torn leaf; words written in stars gather
     glass: [0, 0, 1], // thick glass in front
-    touch: [1, 0, 3], // response to the pointer; on gold, 0 fixes the lamp
+    touch: [1, 0, 3], // response to the pointer; on gold, 0 fixes the lamp; in space, the size of the black hole
     calm: [1, 0, 1], // strength of firebreaks
-    sparks: [1, 0, 4], // sparks above flames, raindrops on water, dust in smoke, glints on gold
+    sparks: [1, 0, 4], // sparks above flames, raindrops on water, dust in smoke, glints on gold, shooting stars
     pixel: [1, 1, 64], // size of one rendered pixel, in CSS px
     colors: [0, 0, 32768], // limit the palette, 0 for no limit
     resolution: [1, 0.1, 3], // render density multiplier
@@ -152,6 +152,13 @@
     rose: "#110403 0%, #421811 13%, #84412c 29%, #bb7152 45%, #e29f7c 60%, #fbcaab 74%, #ffe7d6 87%, #fffaf5 100%",
     silver:
       "#04060a 0%, #1d242d 15%, #4a5562 31%, #7f8c99 47%, #b3bfca 62%, #dbe3e9 75%, #f3f7f9 88%, #ffffff 100%",
+    // for stars and space: from red dwarfs to blue giants, then gas as it glows in real nebulae
+    starlight:
+      "#010207 0%, #3a0a04 12%, #b0300c 26%, #ff7a2a 38%, #ffc27a 50%, #fff0d8 62%, #ffffff 74%, #cfe0ff 86%, #8fb4ff 100%",
+    orion:
+      "#04030b 0%, #170a2b 13%, #470f40 27%, #a3215a 42%, #ee5a74 56%, #ffae84 67%, #ffe2b8 76%, #7fc4ff 88%, #e6f5ff 100%",
+    hubble:
+      "#04060a 0%, #1a1109 13%, #4b2609 27%, #a4570f 42%, #e6a23a 56%, #ffe0a0 67%, #aee9d6 77%, #35b9cc 88%, #dcffff 100%",
     mono: "#000000 0%, #ffffff 100%",
   };
 
@@ -1026,6 +1033,90 @@ vec4 phlo(vec2 p, float life){
     sim: "relief",
     metal: true,
     glsl: METAL,
+  };
+
+  /* ── Stars and space ──
+   stars: a flight through single stars. Each one is its own small quad, so its trail can be as long as the speed asks for.
+   space: a nebula, worked out once and then only lit. Dust and gas come from noise, and a star shines through them. Its light
+   is followed through the dust, so the clouds get bright rims on its side and throw shadows on the other. */
+
+  const SKY = `
+#define OWN_FILL
+uniform vec4 uLens, uNova[4], uSun; uniform float uWarp, uOwn, uCut; uniform vec4 uBody[4]; uniform float uRound[4], uGlyph;      // lens: place, Einstein radius, strength. nova: place, age, power. sun: place, light, reach
+vec2 bend(vec2 p){                                 // where the light that arrives here set out from: the pointer is a small black hole
+  if (uLens.w < .003) return p;
+  vec2 d = p - uLens.xy; float e = uLens.z*uLens.z; return p - d*e*uLens.w/max(dot(d, d), e*.10);
+}
+float inside(vec2 p){                              // in the element, up to --phlo-fill, and fading out in the room around it
+  vec2 o = max(max(uBox.xy - p, p - uBox.xy - uBox.zw), 0.)/max(max(uBox.xy, uSize - uBox.xy - uBox.zw), 1.);      // letters may stick out
+  return (uFrom == 7 ? 1. : max(1. - length(o), 0.))*(uCut < 1. ? smoothstep(.6, -.6, (p.x - uBox.x - uBox.z*uCut)/max(uPx, .5)) : 1.);
+}
+vec3 rimOf(vec2 p){                                // what stands in front of the stars gets an edge of light on the sunny side: letters from the mask, round things as planets with an atmosphere
+  vec3 c = vec3(0.); vec2 l = uSun.xy - p; l /= max(length(l), 1.);
+  for (int i = 0; i < 4; i++) if (uBody[i].z > 0.){
+    vec2 o = p - uBody[i].xy; float R = min(uBody[i].z, uBody[i].w), d = max(sdBox(o, uBody[i].zw, uRound[i]), 0.), w = clamp(R*.075, 1.5, 14.), s = max(dot(o/max(length(o), 1.), l)*.55 + .45, 0.);
+    c += (pal(.96)*exp(-d/max(w*.22, 1.))*1.1 + pal(.86)*exp(-d/w)*.55)*s*s*s;
+  }
+  float k = soft(p).b*(1. - mask(p).b); if (k < .004) return c;
+  vec2 e = vec2(2.5, 0.), g = vec2(soft(p + e.xy).b - soft(p - e.xy).b, soft(p + e.yx).b - soft(p - e.yx).b), n = -g/max(length(g), 1e-4);
+  float s = max(dot(n, l)*.62 + .38, 0.); return c + pal(.80)*k*k*s*s*5.5*uGlyph;
+}
+vec3 dustOf(vec2 p){                               // a haze of stars too small to see, in words that are written in stars
+  float w = soft(p).r; return w < .01 ? vec3(0.) : pal(.90)*w*w*(.030 + .105*pow(.5 + .5*fbm(p/38. + uSeed, uT*.05), 2.))*uHeat*smoothstep(.55, 1., uFill);
+}
+`;
+  EFFECTS.stars = {
+    palette: "starlight",
+    from: "center",
+    res: 1,
+    sim: "sky",
+    glsl:
+      SKY +
+      `
+vec4 phlo(vec2 p, float life){                      // only the sky itself: the stars are drawn over it
+  float a = (1. - uOwn)*(uSize.x > uBox.z || uSize.y > uBox.w ? smoothstep(uPx, -uPx, edge(p)) : 1.), r = length(p - uSun.xy)/uSun.w; vec3 c = pal(0.);
+  vec3 g = pal(.94)*uWarp*uWarp*(.30*exp(-r*7.) + .05*exp(-r*1.6))*uSun.z*step(uPixel, 1.5);                  // light piles up ahead when you go fast
+  if (uHasMask > .5) g += dustOf(p) + rimOf(p);
+  float ga = clamp(max(g.r, max(g.g, g.b))*1.6, 0., 1.), k = max(a, ga);
+  return vec4((c*a + g)/max(k, .001), k*inside(p)*smoothstep(.04, .5, life));
+}`,
+  };
+
+  EFFECTS.space = {
+    palette: "orion",
+    from: "all",
+    res: 1,
+    sim: "sky",
+    deep: true,
+    glsl:
+      SKY +
+      `
+uniform sampler2D uCloud, uWas, uShine; uniform vec4 uMap, uLean; uniform vec2 uWide; uniform float uFade;      // map: middle of the picture, its size. lean: how far the back and the front have moved
+uniform vec3 uDisc;                                // a galaxy is a tilted disc that turns: direction of the tilt, how much, how far it has turned
+vec4 cloud(vec2 q){ vec4 a = texture(uCloud, q); return uFade < 1. ? mix(texture(uWas, q), a, uFade) : a; }
+vec2 spot(vec2 x, vec2 lean){                      // the place in the picture that shows here
+  vec2 d = x - uMap.xy - lean; if (uDisc.y >= 1.) return d/uMap.zw + .5;
+  float a = cos(uDisc.x), b = sin(uDisc.x), c = cos(uDisc.z), s = sin(uDisc.z); d = mat2(a, -b, b, a)*d; d.y /= uDisc.y; return mat2(c, -s, s, c)*d/uMap.zw + .5;
+}
+vec4 phlo(vec2 p, float life){
+  vec2 x = bend(p), q = spot(x, uLean.xy); float r = length((x - uSun.xy)/uWide)/uSun.w;
+  vec4 a = cloud(q), l = texture(uShine, q); float front = uDisc.y < 1. ? a.b : cloud(spot(x, uLean.zw)).b;
+  float skin = a.r*l.r, gas = a.g*(.16 + .84*l.g), ion = uDisc.y < 1. ? a.a : clamp(1.25*exp(-r*r*2.6)*l.g + .75*(a.a - .5), 0., 1.);     // dust that faces the star, gas in its light, and gas hot enough to change colour
+  vec3 c = pal(.045)*.6 + mix(pal(clamp(.16 + .50*gas, 0., .70)), pal(clamp(.875 + .10*gas*gas, 0., 1.)), smoothstep(.25, .85, ion))*gas*1.25;
+  c *= exp(-a.r*2.3); c += pal(clamp(.36 + .40*skin, 0., .76))*skin*2.3;
+  c *= exp(-front*(1.7 - .9*exp(-r*r*4.))) * (.12 + .88*uHeat);
+  for (int i = 0; i < 4; i++) if (uNova[i].w > .001){                                    // the light of a nova rolls out through the clouds, and lights them again as it passes
+    float t = uNova[i].z, d = length(x - uNova[i].xy)/uSun.w, o = d - t*.60, w = (o > 0. ? .025 : .06) + .06*t, e = exp(-o*o/(w*w))*uNova[i].w*exp(-t*.72);
+    c += mix(pal(.60), pal(.93), smoothstep(-.8, .4, o/w))*e*(a.g*1.1 + a.r*1.5 + .025)*1.15*exp(-front*1.2);
+  }
+  if (uLens.w > .003){                              // its shadow, and the ring of light that has been all the way around it
+    vec2 d = p - uLens.xy; float l = max(length(d), .5), s = l/(uLens.z*sqrt(uLens.w)), k = (s - .482)/.018, h = (s - .53)/.075, side = .5 + .5*dot(d/l, vec2(cos(uT*.7), sin(uT*.7)));
+    c = c*smoothstep(.42, .50, s) + (pal(.97)*exp(-k*k)*(.35 + .85*side) + pal(.76)*exp(-h*h)*.42*side*side*side*step(.47, s))*uLens.w;
+  }
+  float al = 1.;
+  if (uHasMask > .5){ vec3 s = soft(p); if (uFrom == 7){ al = mask(p).r; c += pal(.94)*smoothstep(.80, .5, s.r)*.30; } else c = c*(1. - .78*s.r*smoothstep(.55, 1., uFill)) + dustOf(p); c += rimOf(p); }
+  return vec4(c, al*inside(p)*smoothstep(.04, .62, life));
+}`,
   };
 
   /* ───────────────────────── 5  Simulations ───────────────────────── */
@@ -3171,10 +3262,774 @@ void main(){ vec2 d = gl_PointCoord*2. - 1., e = vec2(d.x + d.y, d.x - d.y)*.707
     return [1, 1, 1];
   }
 
+  /* ── The sky ── */
+
+  // The nebula: R dust that catches the light, G glowing gas, B dust in front, A which of its colours the gas has.
+  SOURCES["sky-cloud"] = () =>
+    HEAD +
+    `
+uniform vec4 uPlan; uniform vec2 uWide;            // size of the picture and place of its star, in units, and how far things reach in long elements
+float bil(vec2 p, float w, int n){ float s = 0., a = .5; for (int i = 0; i < n; i++){ s += a*abs(noise(p, w)); p = ROT*p*2.04 + 5.1; a *= .55; w += 1.7; } return s; }
+float rid(vec2 p, float w, int n){ float s = 0., a = .5, k = 1.; for (int i = 0; i < n; i++){ float r = 1. - abs(noise(p, w)); r *= r; s += a*r*k; k = clamp(r*1.7, 0., 1.); p = ROT*p*2.08 + 3.3; a *= .52; w += 1.3; } return s; }
+uniform float uDisc;
+vec4 galaxy(vec2 q, vec2 s){                       // two arms wound around a bright middle, with dust along their inner side, seen from above
+  float r = length(q), th = atan(q.y, q.x), wind = 3.1*log(r + .03);
+  float cw = cos(wind), sw = sin(wind); vec2 u = mat2(cw, -sw, sw, cw)*q;                            // unwound again, so the noise follows the arms
+  float n = fbm(u*2.6 + s, 3.), m = fbm(u*7. + s + 20., 4.), ph = 2.*(th + wind) + 1.3*n + .5*m, arm = pow(.5 + .5*cos(ph), 2.4), lane = pow(.5 + .5*cos(ph + 1.05), 4.);
+  float disc = exp(-r*2.3)*smoothstep(1.18, .5, r)*smoothstep(.02, .16, r), old = exp(-r*8.5)*1.15 + exp(-r*r*150.)*1.6;            // young stars in the arms, old ones in the middle
+  float grain = (.35 + 1.0*rid(u*3.4 + s + 40., 5., 7))*(1. + .35*noise(q*46. + s, 9.)), knots = smoothstep(.40, 1.05, noise(q*19. + s, 6.) + .40*noise(q*8. + s, 8.))*arm*smoothstep(.12, .3, r);
+  float gas = disc*(.13 + 2.0*arm*grain + .16*n) + knots*(disc*3. + .25*exp(-r*1.4)*smoothstep(1.05, .55, r)) + old;
+  float dust = clamp(lane*smoothstep(.05, .16, r)*exp(-r*1.1)*(.15 + 1.5*rid(u*4.6 + s + 9., 7., 7)), 0., 1.);
+  return vec4(0., gas, dust, clamp(smoothstep(.10, .34, r)*(.62 + .6*arm) - 1.4*knots*smoothstep(1.05, .55, r), 0., 1.));
+}
+void main(){
+  vec2 q = (vUv - .5)*uPlan.xy, s = vec2(mod(uSeed*7.31, 211.) + 7.31, mod(uSeed*3.17, 173.));
+  if (uDisc > .5){ phloOut = galaxy(q, s); return; }
+  vec2 v = q + .42*vec2(fbm(q*.8 + s, 1.), fbm(q*.8 + s + 31., 2.)), d = q - uPlan.zw; float r = length(d), far = length(d/uWide);
+  vec2 x = mix(v*1.25, d/max(r, 1e-3)*pow(r + .04, .46)*2.3, .45) + .15*vec2(noise(v*3.1 + s, 3.), noise(v*3.1 + s + 9., 4.));       // clouds are drawn out away from the star
+  float big = .5 + .66*fbm(x*.95 + s*1.3, 5.), puff = bil(x*2.3 + s, 6., 7), hole = smoothstep(.04, .80, r + .25*noise(q*2.3 + s, 7.));
+  float dust = smoothstep(.50, .86, big*.90 + puff*.62 - .06)*hole;
+  float room = .5 + .8*fbm(q*.62 + s*1.7 + 70., 13.);          // space needs darkness too
+  float gas = pow(clamp(.50 + .95*fbm(v*1.35 + s*2.1 + 40., 8.), 0., 1.7), 1.8)*(.10 + 1.25*rid(v*1.5 + s + 60., 9., 7));
+  gas *= (exp(-far*far*.42)*1.1 + .16)*smoothstep(-.1, .75, room + .35*exp(-far*far*2.));
+  float front = smoothstep(.56, .90, .5 + .60*fbm(x*.8 + s*3.1 + 90., 10.) + .60*bil(x*2.6 + s + 70., 11., 7) - .13);
+  phloOut = vec4(dust, gas, front, .5 + .7*fbm(v*.9 + s*1.9 + 12., 12.));
+}`;
+  // How much of the star's light gets to each place: a walk from there to the star, counting the dust on the way.
+  SOURCES["sky-shine"] = () =>
+    HEAD +
+    `
+uniform sampler2D uCloud; uniform vec4 uPlan; uniform vec2 uWide;
+void main(){
+  vec2 q = (vUv - .5)*uPlan.xy, to = uPlan.zw - q; float r = length(to), t = 0., j = h21(gl_FragCoord.xy), len = min(r, 1.3); vec2 st = to/max(r, 1e-3)*len/24.;
+  for (int i = 0; i < 24; i++) t += textureLod(uCloud, (q + st*(float(i) + .3 + .7*j))/uPlan.xy + .5, 0.).r;
+  t *= len/24.; to /= uWide; phloOut = vec4(exp(-t*7.)/(1. + dot(to, to)*2.2), exp(-t*3.), 0., 1.);
+}`;
+
+  // Every star is worked out from its number alone: where it is now, and where it was when the shutter opened. The line between the two is drawn.
+  const STAR = `
+uniform int uKind, uWay; uniform float uBits; uniform vec4 uFly, uAim, uSpecA[8], uSpecB[8], uWords[8]; uniform float uUpto[8]; uniform vec4 uMap, uLean; uniform vec3 uDisc; uniform sampler2D uCloud;
+float r1(int i, int k){ return h21(vec2(i, k*131 + 17) + floor(uSeed)*vec2(7., 3.)); }
+vec2 r2(int i, int k){ return h22(vec2(i, k*131 + 71) + floor(uSeed)*vec2(7., 3.)); }
+mat2 spin(float a){ float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+`;
+  VERTS["sky-stars"] = () =>
+    HEAD.replace("in vec2 vUv; out vec4 phloOut;", "") +
+    SKY +
+    STAR +
+    `
+out vec2 vD; flat out vec4 vS, vC; out vec2 vP;     // vS: half the trail, radius of the core, halo, spikes
+void main(){
+  int i = gl_InstanceID; vec2 a = vec2(0.), b, mid = uBox.xy + uBox.zw*.5; float I = 1., R = .7, x = .7, halo = 0., spikes = 0.;
+  vec2 k1 = r2(i, 1), k2 = r2(i, 2); float lum = .30 + 1.7*k1.x*k1.x*k1.x; vec3 arc = vec3(0.); x = mix(.30, 1., k1.y);
+  if (uKind == 1){                                 // the few that are placed by hand: suns, novas and shooting stars
+    vec4 A = uSpecA[i], B = uSpecB[i]; a = A.xy; b = A.zw; R = B.x; I = B.y; x = B.z; spikes = B.w; halo = 1.;
+  } else if (uKind == 2){                          // words written in stars: every star has a place in a letter
+    int j = 0; for (int k = 0; k < 7; k++) if (float(i) >= uUpto[k]) j = k + 1;
+    vec4 w = uWords[j]; float best = -1.; vec2 home = vec2(-1e4);
+    for (int k = 0; k < 7; k++){ vec2 h = w.xy + w.zw*r2(i, 20 + k); if (textureLod(uMask, h/uSize, 0.).r < .5) continue; float e = 1. - abs(textureLod(uSoft, h/uSize, 0.).r - .62) + .6*r1(i, 40 + k); if (e > best){ best = e; home = h; } }
+    float t = clamp(uFill*1.4 - .4*k2.x, 0., 1.); t = 1. - pow(1. - t, 3.);
+    vec2 far = uBox.xy + uBox.zw*r2(i, 9); a = mix(far, home, t) + (1. - t)*t*vec2(-1., 1.)*(home - far).yx*.6 + .7*vec2(sin(uT*(.7 + k2.y) + k2.x*40.), cos(uT*(.9 + k2.x) + k2.y*40.));
+    vec2 d = a - uPtr.xy; float l = length(d), z = max(uPtr.z*.62, 1.); a += d/max(l, 1.)*uPtr.w*z*.45*exp(-l*l/(z*z));
+    for (int k = 0; k < 4; k++) if (uNova[k].w > .001){ vec2 e = home - uNova[k].xy; float m = length(e), q = uNova[k].z*1.9; a += (e/max(m, 1.) + (k1 - .5))*uNova[k].w*uSun.w*.8*exp(-m/(uSun.w*1.1))*q*exp(1. - q)*(.5 + k2.y); }
+    b = a; float s = uFly.w; float q = pow(k1.x, 7.), g = step(1. - uFly.z, k1.x); I = (.34 + .9*q + 1.6*g)*(best < 0. ? 0. : 1.)*(.8 + .2*sin(uT*(2. + 5.*k2.y) + k2.x*50.)); R = s*(.52 + .26*q + .30*g); halo = .8*g; spikes = g*s*(9. + 12.*k2.x); x = mix(.44, 1., k1.y);
+  } else if (uWay == 0){                           // straight ahead: stars come up from the vanishing point and pass by
+    float z = k2.y - uFly.x, id = mod(floor(z), 256.); z -= floor(z); vec2 h = r2(i, 3 + int(id))*2. - 1.; float w = z + uFly.y, Z = mix(.045, 1., z);
+    vec2 s = spin(uAim.z)*(h*uBox.zw*.75); a = mid + uAim.xy + s/Z; b = mid + uAim.xy + s/mix(.045, 1., w);
+    I = lum*.19/(Z*Z)*smoothstep(1., .70, z)*smoothstep(1.04, .9, w); R = .50 + .26*min(.30/Z, 4.)*(.6 + .5*lum); halo = .5*smoothstep(.8, 3.5, I);
+  } else if (uWay == 1){                           // sideways: near ones pass quickly, far ones slowly
+    float Z = mix(.22, 1., sqrt(k2.x)), go = floor(32./Z + .5)/64.; vec2 m = vec2(40.), span = uBox.zw + 2.*m, f = vec2(uFrom == 2 ? 1. : uFrom == 3 ? -1. : 0., uFrom == 0 ? 1. : uFrom == 1 ? -1. : 0.);
+    float along = uFly.x*go + k2.y, id = mod(floor(along), 4.); vec2 h = r2(i, 3 + int(id)); float u = fract(along); if (f.x + f.y < 0.) u = 1. - u;
+    a = uBox.xy - m + (f.x != 0. ? vec2(u, h.y) : vec2(h.x, u))*span + uAim.xy*.10/Z; b = a - f*uFly.y*go*span;
+    I = lum*.22/(Z*Z); R = .50 + .26*min(.30/Z, 1.5)*(.6 + .5*lum); halo = .5*smoothstep(.8, 3.5, I);
+  } else if (uWay == 4){                           // the galaxy's own stars, strewn along its arms
+    vec2 h = r2(i, 3); float q = pow(h.x, .6)*1.10, t = -3.1*log(q + .03) + PI*step(.5, k1.x) + (h.y + k2.x + r1(i, 5) - 1.5)*.62 + uDisc.z; vec2 v = vec2(cos(t), sin(t)*uDisc.y)*q*uSun.w; float ca = cos(uDisc.x), sa = sin(uDisc.x);
+    a = b = uSun.xy + vec2(ca*v.x - sa*v.y, sa*v.x + ca*v.y); I = (.10 + .75*pow(k2.y, 7.))*smoothstep(1.12, .5, q)*(1. + .25*sin(uT*(1. + 3.*k1.y) + k2.x*60.)); R = .50 + .22*pow(k2.y, 7.); x = mix(.72, 1., k1.y); if (k1.y > .88) x = .56;
+  } else {                                         // the night sky: it only turns, or stands still behind a nebula
+    vec2 h = r2(i, 3), o = mid + uBox.zw*vec2(.0, -.12); float big = pow(k2.x, 48.); I = (.10 + .80*pow(k2.y, 6.) + 2.4*big)*(1. + .30*sin(uT*(1.5 + 4.*k1.x) + k1.y*60.)*step(.3, k1.x)); R = .46 + .30*pow(k2.y, 6.) + .80*big; halo = smoothstep(.5, 1.6, I); spikes = big > .45 ? 34.*big*big*(.5 + .7*k1.x) : 0.;
+    if (uWay == 2){ float L = length(uBox.zw)*.62, t = TAU*h.y + uFly.x; arc = vec3(o, sqrt(h.x)*L); I *= 1.5; a = o + arc.z*vec2(cos(t), sin(t)); b = o + arc.z*vec2(cos(t - uFly.y), sin(t - uFly.y)); if (uFly.y > .05) spikes = 0.; }
+    else {
+      float Z = .35 + .65*k2.y; a = mix(uBox.xy - 30., uBox.xy + uBox.zw + 30., h) + uAim.xy*Z;
+      vec4 c = textureLod(uCloud, (a - uMap.xy - uLean.xy)/uMap.zw + .5, 0.); I *= exp(-c.r*2.6 - c.b*2.2)*(1. + .5*c.g);
+      if (uLens.w > .003){                         // a point behind a gravity lens is seen twice, on either side of it
+        vec2 d = a - uLens.xy; float l = max(length(d), .5), e = uLens.z*uLens.z*uLens.w, q = sqrt(l*l + 4.*e), th = uFly.z > .5 ? .5*(l - q) : .5*(l + q), u = l/sqrt(e), m = (u*u + 2.)/(2.*u*sqrt(u*u + 4.)) + (uFly.z > .5 ? -.5 : .5);
+        a = uLens.xy + d/l*th; I *= min(m, 7.)*smoothstep(.42, .56, abs(th)/sqrt(e)); if (uFly.z > .5 && u > 2.2) I = 0.;
+      }
+      b = a;
+    }
+  }
+  vec2 d = a - b; float len = length(d); d = len > .01 ? d/len : vec2(1., 0.); if (arc.z > 0.) len = arc.z*uFly.y;
+  if (uKind == 0){ float k = len/(R*(arc.z > 0. ? 90. : 14.)); I = min(I, 5.)/(1. + k); R /= 1. + .35*min(k, 1.5); halo /= 1. + 2.*k; }      // the same light, spread along the trail
+  if (uHasMask > .5) I *= 1. - .85*textureLod(uSoft, a/uSize, 0.).g*uCalm;
+  I *= smoothstep(.04, .62, lifeAt(a))*(.25 + .75*uHeat)*(1. + uWarp);
+  float r = max(R, .62*uPx); I *= R*R/(r*r); if (uPixel > 1.5){ a = (floor(a/uPx) + .5)*uPx; b = (floor(b/uPx) + .5)*uPx; halo = spikes = 0.; r = uPx; }
+  float W = r*(halo > .01 ? 7.4 : 2.7) + spikes, L = len*.5, s = float(gl_VertexID >> 1)/uBits, cap = s < .001 ? W : s > .999 ? -W : 0.;      // a strip from the head to the tail, with room around both
+  vD = vec2(L - s*len + cap, float(gl_VertexID & 1)*2.*W - W); vS = vec4(L, r, halo, spikes); if (uPixel > 1.5) I *= 2.2;
+  vec3 hue = pal(clamp(x + uWarp*(.42 - .55*length((a - mid - uAim.xy)/uBox.zw)), .26, 1.)); vC = vec4(hue/max(max(hue.r, max(hue.g, hue.b)), .02), I);
+  if (arc.z > 0. && len > 2.){ float t = atan(a.y - arc.y, a.x - arc.x) - s*uFly.y; vec2 n = vec2(cos(t), sin(t)); vP = arc.xy + n*(arc.z - vD.y) + vec2(-n.y, n.x)*cap; }
+  else vP = mix(a, b, s) + d*cap + vec2(-d.y, d.x)*vD.y;
+  gl_Position = I < .004 || arc.z == 0. && (any(lessThan(max(a, b) + W, vec2(0.))) || any(greaterThan(min(a, b) - W, uSize))) ? vec4(2., 2., 0., 1.) : vec4(vP/uSize*2. - 1., 0., 1.);
+}`;
+  SOURCES["sky-stars"] = () =>
+    HEAD.replace("in vec2 vUv;", "in vec2 vD, vP; flat in vec4 vS, vC;") +
+    SKY +
+    `
+uniform int uKind;
+void main(){
+  float u = max(abs(vD.x) - vS.x, 0.), d = (u*u + vD.y*vD.y)/(vS.y*vS.y), head = vS.x > .5 ? smoothstep(-1.1, .7, vD.x/vS.x) : 1.;
+  float core = exp(-d*.9)*head, halo = vS.z*.34*exp(-.92*sqrt(d))*smoothstep(1., .5, d/54.), s = 0.;
+  if (uPixel > 1.5) core = step(d, .26)*head;
+  if (vS.w > .5){ vec2 q = abs(vD)/vS.w, m = max(1. - q, 0.); s = (exp(-q.y*vS.w*1.1/(.6 + .4*vS.y))*m.x*m.x*m.x + exp(-q.x*vS.w*1.1/(.6 + .4*vS.y))*m.y*m.y*m.y)*.55 + .10*exp(-dot(q, q)*26.)*m.x*m.y; }
+  vec3 c = (mix(vC.rgb, vec3(1.), uPixel > 1.5 ? 0. : .40)*core + vC.rgb*(halo + s))*vC.a;
+  if (uFrom == 7 && uKind != 2) c *= mask(vP).r;
+  c *= inside(vP);
+  c = 1. - exp(-c*1.5); c = mix(c*12.92, 1.055*pow(max(c, 1e-5), vec3(1./2.4)) - .055, step(.0031308, c));
+  if (uColors > 1.){ float k = max(floor(pow(uColors, 1./3.) + .5), 2.) - 1.; c = floor(c*k + .5)/k; }
+  phloOut = vec4(c, max(c.r, max(c.g, c.b)));
+}`;
+
+  const LINES = 14; // the nebula is worked out in this many strips, one per frame, so nothing stutters
+  class SkySim {
+    constructor() {
+      this.t = {};
+      this.D = 3;
+      this.v = 0;
+      this.aim = [0, 0];
+      this.roll = 0;
+      this.lens = 0;
+      this.novas = [];
+      this.seen = new WeakSet();
+      this.line = 0;
+      this.fade = 1;
+      this.beat = 0;
+      this.spin = 0;
+      this.tap = pointer.tap;
+    }
+    plan(b) {
+      // the picture: a little larger than the element, so it can lean. A galaxy is painted from above, then tilted and turned
+      const P = b.P,
+        f = b.from,
+        disc = f === 5,
+        U =
+          (disc
+            ? clamp(Math.min(b.w, b.h) * 0.62, 20, 640)
+            : clamp(Math.sqrt(b.w * b.h) * 0.62, 34, 640)) * P.scale,
+        W = disc ? U * 2.5 : b.W * 1.16,
+        H = disc ? W : b.H * 1.16;
+      const s = rng(Math.floor(P.seed) + 5),
+        a = [0.3, 0.12].map((k) => (s() < 0.5 ? -1 : 1) * (k + 0.1 * s())),
+        k = clamp(
+          Math.sqrt(7e5 / (W * H)),
+          0.25,
+          Math.min(window.devicePixelRatio || 1, 1.5) * 0.85,
+        );
+      return {
+        key: [
+          Math.round(b.W / 12),
+          Math.round(b.H / 12),
+          P.scale.toFixed(2),
+          P.seed,
+          f,
+        ].join(),
+        U,
+        W,
+        H,
+        area: b.W * b.H,
+        w: Math.max(8, Math.round(W * k)),
+        h: Math.max(8, Math.round(H * k)),
+        home: disc
+          ? [0, 0]
+          : f < 4
+            ? [
+                [a[0] * 0.6, -0.4],
+                [a[0] * 0.6, 0.4],
+                [-0.4, a[1]],
+                [0.4, a[1]],
+              ][f]
+            : f === 7
+              ? [a[0] * 0.3, a[1] * 0.5]
+              : a,
+        disc: disc
+          ? [
+              (b.W < b.H * 0.8 ? 1.571 : 0) +
+                (s() < 0.5 ? -1 : 1) * (0.28 + 0.4 * s()),
+              0.4 + 0.22 * s(),
+            ]
+          : [0, 1],
+        wide: disc
+          ? [1, 1]
+          : [W, H].map((l) => Math.max(1, l / U / (f === 7 ? 1.7 : 2.3))),
+      };
+    }
+    cloud(b) {
+      // returns false until there is a picture to show
+      const T = this.t,
+        p = this.plan(b);
+      if (!this.job && p.key !== this.key && this.fade >= 1) {
+        this.job = p;
+        this.line = 0;
+        T.next = target(p.w, p.h, "rgba");
+      }
+      if (this.job) {
+        const q = this.job,
+          all = b.still || forced || cfg.sync;
+        use("sky-cloud");
+        b.uniforms(0);
+        f4(
+          "uPlan",
+          q.W / q.U,
+          q.H / q.U,
+          (q.home[0] * q.W) / 1.16 / q.U,
+          (q.home[1] * q.H) / 1.16 / q.U,
+        );
+        f2("uWide", ...q.wide);
+        f1("uDisc", q.disc[1] < 1 ? 1 : 0);
+        gl.enable(gl.SCISSOR_TEST);
+        do {
+          const y0 = Math.floor((q.h * this.line) / LINES),
+            y1 = Math.floor((q.h * (this.line + 1)) / LINES);
+          gl.scissor(0, y0, q.w, y1 - y0);
+          into(T.next);
+          this.line++;
+        } while (all && this.line < LINES);
+        gl.disable(gl.SCISSOR_TEST);
+        if (this.line >= LINES) {
+          drop(T.was);
+          T.was = T.now;
+          T.now = T.next;
+          T.next = null;
+          if (T.was && this.map.disc[1] !== q.disc[1]) {
+            drop(T.was);
+            T.was = null;
+          }
+          this.fade = T.was && !b.still ? 0 : 1; // the old picture fades into the new one, but a nebula cannot turn into a galaxy
+          this.key = q.key;
+          this.map = q;
+          this.job = null;
+          this.lit = false;
+          const w = Math.round(q.w * 0.5),
+            h = Math.round(q.h * 0.5);
+          if (!T.shine || T.shine.w !== w || T.shine.h !== h) {
+            drop(T.shine);
+            T.shine = target(w, h, "rg");
+          }
+        }
+      }
+      return !!T.now;
+    }
+    step(b, dt) {
+      const deep = (this.deep = b.def.deep),
+        P = b.P;
+      if (!deep && this.key) {
+        this.free();
+        this.key = this.job = null;
+      }
+      for (const k of deep
+        ? ["sky-stars", "sky-cloud", "sky-shine"]
+        : ["sky-stars"])
+        if (!use(k)) return false;
+      if (deep && !this.cloud(b)) return false;
+      b.plain =
+        !b.under &&
+        b.layer !== "front" &&
+        b.from !== FROM.text &&
+        /^(transparent|rgba\(0, 0, 0, 0\))$/.test(b.cs.backgroundColor) &&
+        b.cs.backgroundImage === "none"; // stars shine in front of the element's own background
+      const real = Math.min(b.dt || 0, 0.1),
+        hold = b.still || (paused && !forced),
+        v = b.vit.ptr,
+        ease = (t) => 1 - Math.exp(-real / t),
+        on = v.power > 0.05,
+        t = b.t,
+        f = b.from;
+      this.words =
+        b.mask && !(deep && f === FROM.text)
+          ? b.mask.items.filter((i) => i.role === "fuel" && (i.glyphs || i.art))
+          : [];
+      this.way = deep ? 3 : f < 4 ? 1 : f === 6 ? 2 : 0;
+      // a burst is a leap ahead when flying, and a nova in a sky that stands still
+      this.tapped(b);
+      for (const q of b.vit.flares)
+        if (!this.seen.has(q)) {
+          this.seen.add(q);
+          this.novas.push({
+            x: q.x,
+            y: q.y,
+            power: q.power,
+            age: 0,
+            life: Math.max(4.5, q.life * 2.5),
+          });
+        }
+      this.novas = this.novas.filter((q) => (q.age += real) < q.life).slice(-4);
+      let boost = 0;
+      for (const q of b.vit.flares)
+        boost +=
+          q.power *
+          5 *
+          Math.sin(Math.PI * Math.min(1, Math.pow(q.age / q.life, 0.6)));
+      // how fast, and how long the shutter stays open
+      const want = P.speed + (this.way < 2 ? boost : 0);
+      if (b.still || !this.on) {
+        this.v = want;
+        this.on = true;
+      }
+      this.v = lerp(this.v, want, ease(0.28));
+      const lap = this.way === 2 ? Math.PI * 80 : 256;
+      this.D =
+        (this.D +
+          this.v *
+            real *
+            (f === 4
+              ? -0.055
+              : this.way === 1
+                ? 0.04
+                : this.way === 2
+                  ? 0.012
+                  : 0.055) +
+          lap) %
+        lap;
+      this.warp = this.way < 2 ? clamp((this.v - 2.2) / 5.8, 0, 1) : 0;
+      // the pointer steers the flight, and bends the light in deep space
+      const cx = b.bleed[3] + b.w / 2,
+        cy = b.bleed[2] + b.h / 2,
+        g = deep ? -0.05 : 0.45,
+        to = on
+          ? [(v.x - cx) * g, (v.y - cy) * g]
+          : tilt.on && P.touch
+            ? [tilt.x * b.w * g * 0.8, tilt.y * b.h * g * 0.8]
+            : [
+                b.w * (deep ? 0.018 : 0.07) * Math.sin(t * 0.11),
+                b.h * (deep ? 0.018 : 0.07) * Math.sin(t * 0.083 + 1),
+              ],
+        was = this.aim[0],
+        k = b.still ? 1 : ease(on ? 0.45 : 1.6);
+      this.aim = this.aim.map((a, i) => lerp(a, to[i], k));
+      this.roll = lerp(
+        this.roll,
+        real
+          ? clamp(((this.aim[0] - was) / real / b.w) * -0.55, -0.35, 0.35)
+          : 0,
+        ease(0.5),
+      );
+      this.lens = lerp(
+        this.lens,
+        deep && on ? Math.min(v.power, 1) : 0,
+        ease(on ? 0.16 : 0.35),
+      );
+      if (this.lens < 0.004 || !P.touch) this.lens = 0;
+      if (on) this.at = [v.x, v.y];
+      if (hold) this.still = "";
+      else if (
+        !P.speed &&
+        this.v < 0.003 &&
+        !on &&
+        !this.novas.length &&
+        this.fade >= 1 &&
+        !this.job &&
+        P.spread > 0.98 &&
+        b.palMix >= 1
+      ) {
+        // time stands still and nobody is here: one picture is enough
+        const sig = [
+          b.name,
+          b.W,
+          b.H,
+          b.pw,
+          b.ph,
+          b.palText,
+          b.radius,
+          b.bleedText,
+          b.plain,
+          b.mask && b.mask.v,
+          this.key,
+          ...Object.values(P),
+          ...this.aim.map((a) => a.toFixed(1)),
+        ].join();
+        if (sig === this.still) return false;
+        this.still = sig;
+      } else this.still = "";
+      if (deep) {
+        this.fade = Math.min(1, this.fade + real * 1.8);
+        if (this.fade >= 1 && this.t.was) {
+          drop(this.t.was);
+          this.t.was = null;
+        }
+        this.spin = (this.spin + this.v * real * 0.045) % (Math.PI * 2);
+        const m = this.map,
+          x = m.U * 0.05 * Math.sin(t * 0.13),
+          y = m.U * 0.05 * Math.cos(t * 0.101),
+          grown = Math.sqrt((b.W * b.H) / m.area);
+        this.unit = m.U * grown;
+        this.sun = [m.home[0] * b.W + x * grown, m.home[1] * b.H + y * grown];
+        this.span =
+          m.disc[1] < 1 ? [m.W * grown, m.H * grown] : [b.W * 1.16, b.H * 1.16];
+        if (!this.lit || this.beat++ % 3 === 0) {
+          this.lit = true;
+          use("sky-shine");
+          b.uniforms(0);
+          tex(4, "uCloud", this.t.now.tex);
+          f4(
+            "uPlan",
+            m.W / m.U,
+            m.H / m.U,
+            ((m.home[0] * m.W) / 1.16 + x) / m.U,
+            ((m.home[1] * m.H) / 1.16 + y) / m.U,
+          );
+          f2("uWide", ...m.wide);
+          into(this.t.shine);
+        }
+      }
+      return true;
+    }
+    tapped(b) {
+      // a tap or a click sets one off, and so does Enter on a button
+      const p = pointer.tap;
+      if (p === this.tap) return;
+      this.tap = p;
+      if (!(b.P.touch > 0) || b.still) return;
+      const r = b.host.getBoundingClientRect(),
+        x = (p.x - r.left) / (r.width || 1),
+        y = (p.y - r.top) / (r.height || 1);
+      if (p.keys ? b.host.contains(p.on) : x > 0 && y > 0 && x < 1 && y < 1)
+        b.vit.flares.push({
+          x: p.keys ? 0.5 : x,
+          y: p.keys ? 0.5 : y,
+          power: 1.2 * Math.min(b.P.touch, 1.5),
+          life: 1.2,
+          age: 0,
+          r: clamp(Math.max(b.w, b.h) * 0.22, 24, 320),
+        });
+    }
+    inputs(b) {
+      const cx = b.bleed[3] + b.w / 2,
+        cy = b.bleed[2] + b.h / 2,
+        m = this.map,
+        a = this.aim,
+        l = this.at || [0, 0],
+        E =
+          clamp(Math.min(b.w, b.h) * 0.16, 14, 64) *
+          Math.sqrt(Math.max(b.P.touch, 0.01));
+      f1("uWarp", this.warp);
+      f1("uOwn", b.plain ? 0 : 1);
+      f1("uCut", this.words.length ? 1 : b.P.fill);
+      f4("uLens", l[0], l[1], E, this.lens);
+      const n = new Float32Array(16);
+      this.novas.forEach((q, i) =>
+        n.set(
+          [
+            q.x * b.w + b.bleed[3],
+            (1 - q.y) * b.h + b.bleed[2],
+            q.age,
+            q.power * clamp((q.life - q.age) / 0.8, 0, 1),
+          ],
+          i * 4,
+        ),
+      );
+      const u = at("uNova[0]");
+      if (u) gl.uniform4fv(u, n);
+      if (this.deep) {
+        f4(
+          "uSun",
+          cx + this.sun[0] + a[0] * 0.55,
+          cy + this.sun[1] + a[1] * 0.55,
+          1,
+          this.unit,
+        );
+        f4("uMap", b.W / 2, b.H / 2, ...this.span);
+        f4("uLean", a[0] * 0.55, a[1] * 0.55, a[0] * 1.5, a[1] * 1.5);
+        tex(4, "uCloud", this.t.now.tex);
+        tex(5, "uShine", this.t.shine.tex);
+        tex(6, "uWas", (this.t.was || this.t.now).tex);
+        f1("uFade", this.fade);
+        f2("uWide", ...m.wide);
+        f3("uDisc", ...m.disc, this.spin);
+      } else
+        f4(
+          "uSun",
+          cx + a[0],
+          cy + a[1],
+          this.way ? 0 : 1,
+          Math.min(b.w, b.h) * 0.5 + 40,
+        );
+    }
+    bind(b) {
+      this.inputs(b);
+      const solid = b.mask
+          ? b.mask.items.filter((i) => i.role === "solid")
+          : [],
+        round = solid.filter((i) => !i.glyphs && !i.art).slice(0, 4),
+        a = new Float32Array(16),
+        r = new Float32Array(4);
+      round.forEach((i, j) => {
+        const [x, y, w, h] = i.at;
+        a.set([x + w / 2, b.H - y - h / 2, w / 2, h / 2], j * 4);
+        r[j] = Math.min(i.radius, w / 2, h / 2);
+      });
+      const u = at("uBody[0]");
+      if (u) {
+        gl.uniform4fv(u, a);
+        gl.uniform1fv(at("uRound[0]"), r);
+      }
+      f1("uGlyph", solid.length > round.length ? 1 : 0);
+    }
+    over(b, x, y) {
+      if (!use("sky-stars")) return;
+      const P = b.P,
+        A = b.w * b.h,
+        gap =
+          (this.deep ? 17 : lerp(12, 23, clamp(Math.sqrt(A) / 900, 0, 1))) *
+          P.scale,
+        way = this.way,
+        words = this.words;
+      b.uniforms(b.t);
+      this.inputs(b);
+      i1("uWay", way);
+      f4("uAim", this.aim[0], this.aim[1], this.roll, 0);
+      if (!this.deep || this.map.disc[1] < 1) tex(4, "uCloud", gpu.none);
+      const open = clamp(this.v * 0.019, 0.016, 0.2),
+        trail =
+          way === 2
+            ? Math.max(this.v - 1.2, 0) * 0.085
+            : this.v *
+              (way === 1 ? 0.04 : 0.055) *
+              open *
+              (b.from === 4 ? -1 : 1);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(
+        gl.ONE,
+        gl.ONE_MINUS_SRC_COLOR,
+        gl.ONE,
+        gl.ONE_MINUS_SRC_ALPHA,
+      );
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(x, y, b.pw, b.ph);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(x, y, b.pw, b.ph);
+      const draw = (kind, n) => {
+        const k = way === 2 && !kind && trail > 0.01 ? 10 : 1;
+        i1("uKind", kind);
+        f1("uBits", k);
+        if (n > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * k + 2, n);
+      };
+      if (this.deep || b.from !== FROM.text) {
+        f4("uFly", this.D, trail, 0, 0);
+        const n = clamp(
+          Math.round(
+            (A / (gap * gap)) *
+              (way ? 1.3 : 6.75 * Math.min((b.W * b.H) / A, 3)),
+          ),
+          way ? 40 : 260,
+          14000,
+        );
+        draw(0, way === 2 ? Math.min(n * 2, 9000) : n);
+        if (this.deep && this.lens) {
+          f4("uFly", this.D, trail, 1, 0);
+          draw(0, n);
+        }
+        if (this.deep && this.map.disc[1] < 1) {
+          i1("uWay", 4);
+          draw(0, clamp(Math.round(A / 110), 60, 7000));
+          i1("uWay", way);
+        }
+      }
+      for (let g = 0; g < words.length; g += 8) {
+        const r = new Float32Array(32),
+          upto = new Float32Array(8).fill(1e9),
+          big = b.mask.big || 40,
+          s = clamp(big * 0.021, 1.45, 3.9),
+          group = words.slice(g, g + 8),
+          area = group.map((i) => (i.at[2] * i.at[3] * 0.34) / (s * s)),
+          less = Math.min(1, 16000 / (area.reduce((a, b) => a + b, 0) || 1));
+        let n = 0;
+        group.forEach((i, j) => {
+          const [wx, wy, ww, wh] = i.at;
+          r.set([wx, b.H - wy - wh, ww, wh], j * 4);
+          upto[j] = n += Math.round(area[j] * less);
+        });
+        gl.uniform4fv(at("uWords[0]"), r);
+        gl.uniform1fv(at("uUpto[0]"), upto);
+        f4(
+          "uFly",
+          g,
+          0,
+          clamp((26 * group.length) / (n || 1), 0.002, 0.011),
+          clamp(big / 110, 0.82, 1.35),
+        );
+        draw(2, n);
+      }
+      const S = this.special(b);
+      if (S.length) {
+        const p = new Float32Array(32),
+          q = new Float32Array(32);
+        S.slice(0, 8).forEach((e, i) => {
+          p.set(e.slice(0, 4), i * 4);
+          q.set(e.slice(4), i * 4);
+        });
+        gl.uniform4fv(at("uSpecA[0]"), p);
+        gl.uniform4fv(at("uSpecB[0]"), q);
+        draw(1, Math.min(S.length, 8));
+      }
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+    }
+    special(b) {
+      // the sun in the nebula, novas, and now and then a shooting star
+      const out = [],
+        P = b.P,
+        cx = b.bleed[3] + b.w / 2,
+        cy = b.bleed[2] + b.h / 2,
+        size = Math.min(b.w, b.h);
+      if (this.deep) {
+        const s = this.sun,
+          a = this.aim,
+          x = cx + s[0] + a[0] * 0.55,
+          y = cy + s[1] + a[1] * 0.55,
+          k = clamp(size / 420, 0.35, 1.6) * Math.sqrt(P.scale);
+        if (this.map.disc[1] === 1)
+          out.push([
+            x,
+            y,
+            x,
+            y,
+            1.9 * k,
+            3.4 + 0.25 * Math.sin(b.t * 1.7),
+            0.94,
+            92 * k,
+          ]);
+      }
+      if (this.way > 1 || this.deep)
+        for (const q of this.novas) {
+          const x = q.x * b.w + b.bleed[3],
+            y = (1 - q.y) * b.h + b.bleed[2],
+            l =
+              q.power *
+              Math.min(q.age / 0.1, 1) *
+              Math.exp(-Math.max(q.age - 0.1, 0) * 2.6);
+          if (l > 0.01)
+            out.push([
+              x,
+              y,
+              x,
+              y,
+              1.2 + 2.6 * l,
+              5 * l,
+              0.92,
+              40 + 130 * Math.min(l, 1.5),
+            ]);
+        }
+      if (this.way && P.sparks > 0 && !b.still)
+        for (let j = 0; j < Math.ceil(P.sparks); j++) {
+          const T = 7.3 + j * 1.9,
+            n = Math.floor((b.t + j * 3.7) / T),
+            t = b.t + j * 3.7 - n * T,
+            r = rng(n * 7 + j * 131 + 11);
+          r();
+          if (r() > P.sparks * 0.7) continue;
+          const at0 = r() * (T - 1.4),
+            q = (t - at0) / (0.55 + 0.5 * r());
+          if (q < 0 || q > 1) continue;
+          const side = r() < 0.5 ? -1 : 1,
+            ang = -0.25 - 0.5 * r(),
+            go = Math.max(size * 0.9, 90) * (0.7 + 0.5 * r()),
+            x0 = b.bleed[3] + b.w * (0.12 + 0.76 * r()),
+            y0 = b.bleed[2] + b.h * (0.45 + 0.5 * r()),
+            ux = side * Math.cos(ang),
+            uy = Math.sin(ang),
+            e = q * go,
+            tail =
+              Math.min(e, go * 0.34) * Math.sin(Math.PI * Math.min(q * 1.1, 1));
+          out.push([
+            x0 + ux * e,
+            y0 + uy * e,
+            x0 + ux * (e - tail),
+            y0 + uy * (e - tail),
+            0.95,
+            1.5 * Math.sin(Math.PI * q),
+            0.9,
+            0,
+          ]);
+        }
+      return out;
+    }
+    free() {
+      for (const k in this.t) {
+        drop(this.t[k]);
+        delete this.t[k];
+      }
+    }
+  }
+  SIMS.sky = SkySim;
+
+  function plainSky(b) {
+    // without WebGL: a still sky, a glow where the nebula would be, and a handful of stars
+    const c = b.canvas,
+      x = b.ctx,
+      W = b.W,
+      H = b.H,
+      deep = b.def.deep,
+      fill = b.host.querySelector(".phlo-fuel") ? 1 : b.P.fill,
+      key = [b.name, b.palText, W, H, b.from, fill, b.P.seed].join();
+    if (b.from === FROM.text) {
+      c.style.opacity = "0";
+      return;
+    }
+    if (key === b.drawn) return;
+    b.drawn = key;
+    c.width = Math.max(1, Math.round(W));
+    c.height = Math.max(1, Math.round(H));
+    const p = ramp(b.palText),
+      col = (i, a = 1) =>
+        `rgba(${p[i * 4]},${p[i * 4 + 1]},${p[i * 4 + 2]},${a})`,
+      r = rng(Math.floor(b.P.seed) + 5),
+      l = b.bleed[3],
+      t = b.bleed[0];
+    x.beginPath();
+    if (x.roundRect)
+      x.roundRect(l, t, b.w * fill, b.h, Math.min(b.radius, b.w / 2, b.h / 2));
+    else x.rect(l, t, b.w * fill, b.h);
+    x.clip();
+    if (
+      deep ||
+      (/^(transparent|rgba\(0, 0, 0, 0\))$/.test(b.cs.backgroundColor) &&
+        b.cs.backgroundImage === "none" &&
+        b.layer !== "front")
+    ) {
+      x.fillStyle = col(deep ? 14 : 0);
+      x.fillRect(l, t, b.w, b.h);
+    }
+    if (deep)
+      for (const [u, v, s, i, a] of [
+        [0.68, 0.34, 0.62, 104, 0.85],
+        [0.66, 0.36, 0.3, 225, 0.55],
+        [0.24, 0.72, 0.55, 66, 0.7],
+      ]) {
+        const g = x.createRadialGradient(
+          l + b.w * u,
+          t + b.h * v,
+          0,
+          l + b.w * u,
+          t + b.h * v,
+          Math.max(b.w, b.h) * s,
+        );
+        g.addColorStop(0, col(i, a));
+        g.addColorStop(1, col(i, 0));
+        x.fillStyle = g;
+        x.fillRect(l, t, b.w, b.h);
+      }
+    for (let i = 0, n = clamp((b.w * b.h) / 700, 30, 1600); i < n; i++) {
+      const s = 0.5 + 1.3 * Math.pow(r(), 5);
+      x.fillStyle = col(150 + Math.floor(r() * 105), 0.35 + 0.65 * r());
+      x.beginPath();
+      x.arc(l + r() * b.w, t + r() * b.h, s, 0, 7);
+      x.fill();
+    }
+    c.style.opacity = "1";
+  }
+
   /* ───────────────────────── 7  Masks ───────────────────────── */
   // Children of a burning element can take part. The kit reads their shape from the DOM:
-  //   .phlo-fuel   burns (red channel)        .phlo-break  stays calm behind it (green)
-  //   .phlo-solid  fire, water or gas flows around it, it throws a shadow in smoke and fog, and it stands out of gold
+  //   .phlo-fuel   burns, or is written in stars (red channel)        .phlo-break  stays calm behind it (green)
+  //   .phlo-solid  fire, water or gas flows around it, it throws a shadow in smoke and fog, it stands out of gold, and starlight catches its edge
   //   .phlo-etch   pressed or engraved into the surface, or lying under it        .phlo-float  drifts on water
 
   const ROLES = {
@@ -3391,7 +4246,8 @@ void main(){ vec2 d = gl_PointCoord*2. - 1., e = vec2(d.x + d.y, d.x - d.y)*.707
       ); // only drawn shapes need sharp edges
       const k = !fine
           ? Math.min(0.5, 1024 / Math.max(b.W, b.H))
-          : b.def.gas
+          : b.def.gas ||
+              (b.def.sim === "sky" && !(b.def.deep && b.from === FROM.text))
             ? Math.min(1, 1024 / Math.max(b.W, b.H))
             : Math.min(
                 b.def.metal ? 2 : window.devicePixelRatio || 1,
@@ -3609,6 +4465,19 @@ void main(){ vec2 d = gl_PointCoord*2. - 1., e = vec2(d.x + d.y, d.x - d.y)*.707
       },
       { passive: true, capture: true },
     );
+  addEventListener(
+    "click",
+    (e) => {
+      pointer.tap = {
+        x: e.clientX,
+        y: e.clientY,
+        on: e.target,
+        keys: !e.detail,
+      };
+      wake();
+    },
+    { passive: true, capture: true },
+  );
   document.documentElement.addEventListener("pointerleave", () => {
     pointer.when = -1e9;
   });
@@ -3992,6 +4861,7 @@ void main(){ vec2 d = gl_PointCoord*2. - 1., e = vec2(d.x + d.y, d.x - d.y)*.707
       const still = (this.still = calm.matches),
         hold = still || (paused && !forced);
       if (hold) dt = 0;
+      this.dt = dt;
       const P = this.P,
         wantsMask =
           this.from === FROM.text ||
@@ -4153,6 +5023,7 @@ void main(){ vec2 d = gl_PointCoord*2. - 1., e = vec2(d.x + d.y, d.x - d.y)*.707
 
     fallback() {
       // no WebGL: a still picture in the right colours
+      if (this.def.sim === "sky") return plainSky(this);
       const c = this.canvas,
         x = this.ctx,
         w = this.w,
@@ -4519,8 +5390,10 @@ ${Object.keys(EFFECTS)
   .phlo-live.phlo-now-gold :is(.phlo-etch, .phlo-solid).phlo-box { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
   .phlo-live.phlo-now-gold .phlo-shaped { opacity: 0 !important; }
   .phlo-live:is(.phlo-now-plasma, .phlo-now-water) .phlo-etch, .phlo-live.phlo-now-inferno .phlo-solid:not(.phlo-box, button, a, input) { color: transparent !important; }
+  .phlo-live:is(.phlo-now-stars, .phlo-now-space).phlo-by-text, .phlo-live:is(.phlo-now-stars, .phlo-now-space) .phlo-fuel:not(.phlo-box) { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }
+  .phlo-live:is(.phlo-now-stars, .phlo-now-space) .phlo-fuel.phlo-shaped { opacity: 0 !important; }
   @media (prefers-reduced-motion: reduce) { .phlo-on:is(:hover, :focus, :focus-within) > .phlo-front { opacity: 0 !important; } }
-  @media (forced-colors: active) { .phlo-canvas { display: none !important; } .phlo-live, .phlo-live :is(.phlo-etch, .phlo-solid) { color: CanvasText !important; -webkit-text-fill-color: CanvasText !important; } }
+  @media (forced-colors: active) { .phlo-canvas { display: none !important; } .phlo-live, .phlo-live :is(.phlo-etch, .phlo-solid, .phlo-fuel) { color: CanvasText !important; -webkit-text-fill-color: CanvasText !important; } }
 }`;
   }
 
@@ -4672,7 +5545,7 @@ ${Object.keys(EFFECTS)
   }
 
   const Phlogiston = {
-    version: "1.3.1",
+    version: "1.4.0",
     /** Set elements alight. target: selector, element or list. options: an effect name, or { effect, palette, heat, … } */
     attach(target, options = {}) {
       const o = typeof options === "string" ? { effect: options } : options;
@@ -4750,7 +5623,7 @@ ${Object.keys(EFFECTS)
       if (o.quality && o.quality !== "auto") quality = +o.quality;
       wake();
     },
-    /** Let a tilted phone move the light on gold. Call it from a tap, because some phones ask first. Resolves to true once the sensor answers. */
+    /** Let a tilted phone move the light on gold and steer the stars. Call it from a tap, because some phones ask first. Resolves to true once the sensor answers. */
     async tilt(on = true) {
       removeEventListener("deviceorientation", leaned);
       tilt.on = false;
