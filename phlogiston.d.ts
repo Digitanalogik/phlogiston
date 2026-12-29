@@ -13,6 +13,9 @@ export type PhloEffect =
   | "gold"
   | "stars"
   | "space"
+  | "fireworks"
+  | "snow"
+  | "frost"
   | "none"
   | (string & {});
 export type PhloPalette =
@@ -53,12 +56,17 @@ export type PhloPalette =
   | "starlight"
   | "orion"
   | "hubble"
+  | "gala"
+  | "zen"
+  | "moonlight"
+  | "glacier"
+  | "dawn"
   | "mono"
   | (string & {});
 
 export interface PhloOptions {
   effect?: PhloEffect | null;
-  /** A name, a temperature such as '1900k', or a list of CSS colours from cold to hot. */
+  /** A name, a temperature such as '1900k', or a list of CSS colours from cold to hot. Fireworks also take a list of names or colours, one for each shell. */
   palette?: PhloPalette | string[] | null;
   from?:
     | "bottom"
@@ -83,11 +91,11 @@ export interface PhloOptions {
   colors?: number | null;
   resolution?: number | null;
   seed?: number | null;
-  /** Gold: the surface, how far things stand out (below 0 they sink in), and the width of the slopes in px. */
+  /** Gold: the surface, how far things stand out (below 0 they sink in), and the width of the slopes in px. Fireworks: "mirror" is still water, and depth its height. Snow: how deep it lies. */
   finish?: "satin" | "mirror" | "brushed" | "spun" | "hammered" | "leaf" | null;
   depth?: number | null;
   bevel?: number | null;
-  /** Behind the content or in front of it. Smoke and fog can do both at once. */
+  /** Behind the content or in front of it. Smoke, fog and snow can do both at once. */
   layer?: "back" | "front" | "both" | null;
   /** Room outside the element in px: top, right, bottom, left. */
   bleed?: string | number[] | null;
@@ -103,7 +111,7 @@ export interface PhloSpot {
 export interface PhloHandle {
   readonly element: Element;
   set(options: PhloOptions): PhloHandle;
-  /** A burst at a point, 0..1 from the top left. In stars it is a leap ahead, in space a nova. */
+  /** A burst at a point, 0..1 from the top left. In stars it is a leap ahead, in space a nova, in fireworks a rocket, in snow a jolt, in frost a crack. */
   flare(x?: number, y?: number, power?: number, seconds?: number): PhloHandle;
   /** Read the shapes of fuel, breaks, solids and etched text again. */
   refresh(): PhloHandle;
@@ -157,7 +165,7 @@ export interface PhlogistonApi {
     observe?: boolean;
   }): void;
   tick(ms?: number): void;
-  /** Let a tilted phone move the light on gold and steer the stars. Call it from a tap. Resolves to false if there is no sensor or no permission. */
+  /** Let a tilted phone move the light on gold and behind frost, steer the stars, and blow the snow about. Call it from a tap. Resolves to false if there is no sensor or no permission. */
   tilt(on?: boolean): Promise<boolean>;
   /** 256 RGBA steps of a palette. */
   ramp(palette: string): Uint8Array;

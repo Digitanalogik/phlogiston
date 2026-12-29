@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="A gallery of interactive Phlogiston effects: fire, inferno, plasma, lava, magma, arc, aurora, corona, water, smoke, fog, gold, stars and space."
+      content="A gallery of interactive Phlogiston effects: fire, inferno, plasma, lava, magma, arc, aurora, corona, water, smoke, fog, gold, stars, space, fireworks, snow and frost."
     />
     <title>Phlogiston — Effects gallery</title>
     <script src="phlogiston.js" defer></script>
@@ -363,6 +363,34 @@
       .preview--space .preview-caption {
         color: #f4f1e9;
       }
+      .preview--fireworks {
+        --phlo: fireworks;
+        --phlo-palette: zen;
+        --phlo-finish: mirror;
+        --phlo-depth: 1.3;
+        color: #fff;
+      }
+      .preview--fireworks .preview-word {
+        font-size: clamp(72px, 8vw, 100px); /* a word made of sparks needs room */
+      }
+      .preview--snow {
+        --phlo: snow;
+        color: #5b7286;
+      }
+      .preview--snow .preview-kicker,
+      .preview--snow .preview-caption,
+      .preview--fireworks .preview-kicker,
+      .preview--fireworks .preview-caption {
+        color: #f4f1e9;
+      }
+      .preview--snow .preview-caption {
+        bottom: 52px; /* above the drift */
+      }
+      .preview--frost {
+        --phlo: frost;
+        --phlo-fill: 0.7;
+        color: #fff;
+      }
       .card-copy {
         display: flex;
         flex: 1;
@@ -507,11 +535,11 @@
         <p class="eyebrow">A tiny collection of big feelings</p>
         <h1 id="page-title">Make something <em>move.</em></h1>
         <p class="lede">
-          Thirteen complete Phlogiston experiments — every built-in effect
+          Sixteen complete Phlogiston experiments — every built-in effect
           (fire and plasma share the starter). Pick one, move your pointer,
           and see what happens.
         </p>
-        <p class="count"><span>13</span> interactive demos</p>
+        <p class="count"><span>16</span> interactive demos</p>
       </section>
       <section class="gallery" aria-labelledby="gallery-title">
         <div class="section-heading">
@@ -922,6 +950,105 @@
                 </p>
                 <span class="card-action">
                   Try the nebula <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="fireworks-night.html"
+              aria-label="Open the Fireworks demo"
+            >
+              <div
+                class="preview preview--fireworks"
+                data-phlo="fireworks"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">New Year</span>
+                <span class="preview-word"
+                  ><span class="phlo-fuel">202</span
+                  ><span class="phlo-fuel">7</span></span
+                >
+                <span class="preview-caption phlo-break">
+                  Your pointer is a sparkler
+                </span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Fireworks</span>
+                  <span class="card-number">14</span>
+                </div>
+                <h3>Rockets over a still lake</h3>
+                <p>
+                  A year written in sparks, and a button that sets off its own show.
+                </p>
+                <span class="card-action">
+                  Light the fuse <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="snow-fall.html"
+              aria-label="Open the Snowfall demo"
+            >
+              <div
+                class="preview preview--snow"
+                data-phlo="snow"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Winter</span>
+                <span class="preview-word phlo-solid">SNOW</span>
+                <span class="preview-caption">
+                  Sweep it away
+                </span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Snow</span>
+                  <span class="card-number">15</span>
+                </div>
+                <h3>It settles on everything</h3>
+                <p>
+                  Snow lies on letters, buttons and a pine branch, until somebody shakes them.
+                </p>
+                <span class="card-action">
+                  Let it snow <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="frost-window.html"
+              aria-label="Open the Frosted window demo"
+            >
+              <div
+                class="preview preview--frost"
+                data-phlo="frost"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Ice</span>
+                <span class="preview-word phlo-fuel">ICE</span>
+                <span class="preview-caption phlo-break">
+                  Warm it with your pointer
+                </span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Frost</span>
+                  <span class="card-number">16</span>
+                </div>
+                <h3>A frozen window</h3>
+                <p>
+                  Feathers of ice grow over the view. Wipe the glass to see the sunrise.
+                </p>
+                <span class="card-action">
+                  Wipe the window <span aria-hidden="true">↗</span>
                 </span>
               </div>
             </a>
