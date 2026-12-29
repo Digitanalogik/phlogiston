@@ -1,5 +1,5 @@
 /*!
- * Phlogiston 1.3.0
+ * Phlogiston 1.3.1
  * Fire, plasma, water, smoke and gold that live inside HTML elements. No dependencies. MIT licence.
  *
  *   <script src="phlogiston.js" defer></script>
@@ -23,185 +23,279 @@
  *  12  Public API        window.Phlogiston
  */
 (function (root) {
-'use strict';
-if (typeof window === 'undefined' || root.Phlogiston) return;
+  "use strict";
+  if (typeof window === "undefined" || root.Phlogiston) return;
 
-/* ───────────────────────── 1  Settings and helpers ───────────────────────── */
+  /* ───────────────────────── 1  Settings and helpers ───────────────────────── */
 
-const cfg = {
-  quality: 'auto',      // 'auto' lets the frame rate decide, or a fixed number from 0.25 to 1.5
-  maxDpr: 2,            // never render denser than this
-  maxPixels: 1.9e6,     // per element
-  observe: true,        // watch the DOM for new or changed elements
-};
+  const cfg = {
+    quality: "auto", // 'auto' lets the frame rate decide, or a fixed number from 0.25 to 1.5
+    maxDpr: 2, // never render denser than this
+    maxPixels: 1.9e6, // per element
+    observe: true, // watch the DOM for new or changed elements
+  };
 
-// name: [default, min, max]. Each becomes a typed CSS property, so CSS can transition it.
-const NUMS = {
-  heat: [1, 0, 2],          // how much energy
-  speed: [1, 0, 8],         // how fast time runs
-  scale: [1, .1, 12],       // size of the features
-  spread: [1, 0, 1],        // 1: alive everywhere, 0: only around hotspots and touch
-  fill: [1, 0, 1],          // progress, from the left; for water and fog, how far they reach; gold ends in torn leaf
-  glass: [0, 0, 1],         // thick glass in front
-  touch: [1, 0, 3],         // response to the pointer; on gold, 0 fixes the lamp
-  calm: [1, 0, 1],          // strength of firebreaks
-  sparks: [1, 0, 4],        // sparks above flames, raindrops on water, dust in smoke, glints on gold
-  pixel: [1, 1, 64],        // size of one rendered pixel, in CSS px
-  colors: [0, 0, 32768],      // limit the palette, 0 for no limit
-  resolution: [1, .1, 3],   // render density multiplier
-  seed: [0, -1e6, 1e6],     // pick a different, repeatable variation
-  bevel: [0, 0, 120],       // gold: width of the slopes in px, 0 to choose by size
-  depth: [1, -3, 3],        // gold: how high things stand, below 0 they sink in
-};
-const WORDS = ['palette', 'from', 'bleed', 'layer', 'finish'];
-const FROM = { bottom: 0, top: 1, left: 2, right: 3, edges: 4, center: 5, all: 6, text: 7 };
+  // name: [default, min, max]. Each becomes a typed CSS property, so CSS can transition it.
+  const NUMS = {
+    heat: [1, 0, 2], // how much energy
+    speed: [1, 0, 8], // how fast time runs
+    scale: [1, 0.1, 12], // size of the features
+    spread: [1, 0, 1], // 1: alive everywhere, 0: only around hotspots and touch
+    fill: [1, 0, 1], // progress, from the left; for water and fog, how far they reach; gold ends in torn leaf
+    glass: [0, 0, 1], // thick glass in front
+    touch: [1, 0, 3], // response to the pointer; on gold, 0 fixes the lamp
+    calm: [1, 0, 1], // strength of firebreaks
+    sparks: [1, 0, 4], // sparks above flames, raindrops on water, dust in smoke, glints on gold
+    pixel: [1, 1, 64], // size of one rendered pixel, in CSS px
+    colors: [0, 0, 32768], // limit the palette, 0 for no limit
+    resolution: [1, 0.1, 3], // render density multiplier
+    seed: [0, -1e6, 1e6], // pick a different, repeatable variation
+    bevel: [0, 0, 120], // gold: width of the slopes in px, 0 to choose by size
+    depth: [1, -3, 3], // gold: how high things stand, below 0 they sink in
+  };
+  const WORDS = ["palette", "from", "bleed", "layer", "finish"];
+  const FROM = {
+    bottom: 0,
+    top: 1,
+    left: 2,
+    right: 3,
+    edges: 4,
+    center: 5,
+    all: 6,
+    text: 7,
+  };
 
-const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
-const lerp = (a, b, k) => a + (b - a) * k;
-const VOID = /^(INPUT|IMG|VIDEO|TEXTAREA|SELECT|PROGRESS|METER|IFRAME|CANVAS|EMBED|OBJECT|BR)$/, PICTURE = /^(IMG|VIDEO|CANVAS|IFRAME|EMBED|OBJECT)$/;
+  const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const VOID =
+      /^(INPUT|IMG|VIDEO|TEXTAREA|SELECT|PROGRESS|METER|IFRAME|CANVAS|EMBED|OBJECT|BR)$/,
+    PICTURE = /^(IMG|VIDEO|CANVAS|IFRAME|EMBED|OBJECT)$/;
 
-function rng(seed) {                      // small repeatable random generator
-  let s = (seed * 2654435761) >>> 0 || 1;
-  return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
-}
-
-/* ───────────────────────── 2  Palettes ───────────────────────── */
-// Cold end first. Named after what burns or glows in that colour.
-
-const PALETTES = {
-  wood:      '#120100 0%, #4a0a00 18%, #a81c00 36%, #f04a00 54%, #ff8f0a 70%, #ffd34a 85%, #fff6d0 100%',
-  coal:      '#050102 0%, #2a0503 22%, #7a1000 42%, #d43300 62%, #ff7a14 80%, #ffd98a 100%',
-  lithium:   '#140005 0%, #5a0018 20%, #b8002c 42%, #ff1f46 64%, #ff7d86 84%, #ffe6e2 100%',
-  strontium: '#160002 0%, #6e0506 24%, #d8160a 48%, #ff4a1c 68%, #ff9a5c 86%, #fff0dc 100%',
-  sodium:    '#160800 0%, #5c2600 22%, #c46200 44%, #ffa400 64%, #ffcf3d 82%, #fff8cf 100%',
-  boron:     '#001207 0%, #004a22 24%, #0a9a3c 48%, #5ce65a 70%, #c2ff9a 88%, #f8ffe8 100%',
-  copper:    '#00100f 0%, #00453f 22%, #008f78 44%, #1fd6a6 64%, #7df0ff 84%, #effffb 100%',
-  indium:    '#02031a 0%, #0c1466 24%, #1f38d6 48%, #4a86ff 68%, #a6d4ff 86%, #f2fbff 100%',
-  cesium:    '#0a0320 0%, #2b0c78 24%, #5a2bdc 48%, #8d78ff 70%, #ccc6ff 88%, #faf8ff 100%',
-  potassium: '#10041a 0%, #471464 24%, #9436bc 48%, #d47be8 70%, #f4c4f4 88%, #fff6fd 100%',
-  neon:      '#140204 0%, #6a0610 22%, #e4201a 48%, #ff5a2a 66%, #ffa27a 84%, #fff1e6 100%',
-  argon:     '#05021a 0%, #2a1080 24%, #5b3cf0 46%, #8f8bff 66%, #c9d2ff 86%, #ffffff 100%',
-  krypton:   '#04100c 0%, #1c4a3e 24%, #5b9c8a 48%, #aee0cc 70%, #e4fbe9 88%, #ffffff 100%',
-  xenon:     '#01081c 0%, #083a80 24%, #2a86d8 46%, #7fc8ff 66%, #d2efff 86%, #ffffff 100%',
-  radon:     '#0a0010 0%, #3c0052 20%, #a0006e 42%, #ff2a5e 62%, #ff9a50 82%, #fff2b8 100%',
-  hydrogen:  '#12010f 0%, #5e0a4a 24%, #c81f86 48%, #ff5aa8 68%, #ffb0c8 86%, #fff2f4 100%',
-  // oxide colours on heated titanium: straw, bronze, violet, blue, ice
-  titanium:  '#0d0410 0%, #3a0b3c 14%, #8a1f52 28%, #e0563a 42%, #ffb347 54%, #f7e6a6 63%, #6fd0c8 75%, #1f7fd0 87%, #14186a 100%',
-  // the four colours of the Amiga Workbench 1.3 screen
-  workbench: '#000022 0%, #0055aa 34%, #0055aa 52%, #ffffff 68%, #ff8800 84%, #000022 100%',
-  vga:       '#000000 0%, #5500aa 14%, #ff00aa 28%, #ff5500 42%, #ffff00 57%, #00ff55 71%, #00aaff 86%, #ffffff 100%',
-  aurora:    '#00060c 0%, #003a34 20%, #00a86b 40%, #5dffa0 58%, #8f8cff 78%, #ff8ad8 100%',
-  solar:     '#1a0300 0%, #6b1500 20%, #d94a00 42%, #ff8a12 60%, #ffc24a 78%, #ffe9b0 91%, #fffaf0 100%',
-  // for water: deep, body, shallow, then foam at 86% and the sun's glint at the very end
-  sea:       '#000a30 0%, #00307c 20%, #0055aa 40%, #1c86dc 56%, #7fd0ff 72%, #ffffff 86%, #ffe2a0 94%, #ffc35a 100%',
-  sunset:    '#07091c 0%, #1b2342 18%, #3d4468 34%, #8a5a4e 50%, #d98a3c 64%, #ffc46a 76%, #fff1e2 86%, #ffe9a8 94%, #fff6cf 100%',
-  lagoon:    '#00151f 0%, #00495e 20%, #0093a0 42%, #35d3c0 60%, #a6f5dc 76%, #ffffff 86%, #fff6c8 100%',
-  mercury:   '#07080c 0%, #2a2f3a 24%, #6d7688 46%, #b9c2d0 66%, #eef2f8 86%, #ffffff 100%',
-  // for smoke and fog: from the deepest shade to full light
-  ash:       '#07080b 0%, #20232a 20%, #4e535d 42%, #8f949c 64%, #d2d1cb 86%, #fffaf0 100%',
-  mist:      '#020a16 0%, #0b2a4c 20%, #2c5f92 42%, #7eacd0 64%, #dfe9e6 86%, #fff5dc 100%',
-  iodine:    '#14021f 0%, #3d0a66 20%, #7a22c0 42%, #b660f2 64%, #e8bcff 86%, #fdf4ff 100%',
-  bromine:   '#1c0300 0%, #5c1000 20%, #b03208 42%, #e8702a 64%, #ffc08a 86%, #fff3e4 100%',
-  chlorine:  '#0b1401 0%, #2c4a06 20%, #6d9612 42%, #b5d23c 64%, #e4f39a 86%, #fbffe6 100%',
-  ink:       '#000000 0%, #08080d 25%, #1a1a22 50%, #3a3a46 75%, #82828f 100%',
-  // metals: from what lies in shadow to what throws the lamp back
-  gold:      '#0c0500 0%, #351801 13%, #7c4305 29%, #ba7c0c 45%, #e2ab27 60%, #ffd862 74%, #fff0b4 87%, #fffef4 100%',
-  rose:      '#110403 0%, #421811 13%, #84412c 29%, #bb7152 45%, #e29f7c 60%, #fbcaab 74%, #ffe7d6 87%, #fffaf5 100%',
-  silver:    '#04060a 0%, #1d242d 15%, #4a5562 31%, #7f8c99 47%, #b3bfca 62%, #dbe3e9 75%, #f3f7f9 88%, #ffffff 100%',
-  mono:      '#000000 0%, #ffffff 100%',
-};
-
-const paint = document.createElement('canvas');
-paint.width = paint.height = 1;
-const paintCtx = paint.getContext('2d', { willReadFrequently: true });
-function rgb(css) {                       // any CSS colour to 0..1 sRGB
-  paintCtx.clearRect(0, 0, 1, 1);
-  paintCtx.fillStyle = '#000';
-  paintCtx.fillStyle = css;
-  paintCtx.fillRect(0, 0, 1, 1);
-  const d = paintCtx.getImageData(0, 0, 1, 1).data;
-  return [d[0] / 255, d[1] / 255, d[2] / 255];
-}
-const toLin = c => c <= .04045 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4);
-const toSrgb = c => c <= .0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - .055;
-function oklab([r, g, b]) {
-  r = toLin(r); g = toLin(g); b = toLin(b);
-  const l = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b),
-        m = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b),
-        s = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
-  return [.2104542553 * l + .793617785 * m - .0040720468 * s,
-          1.9779984951 * l - 2.428592205 * m + .4505937099 * s,
-          .0259040371 * l + .7827717662 * m - .808675766 * s];
-}
-function unlab([L, a, b]) {
-  const l = (L + .3963377774 * a + .2158037573 * b) ** 3,
-        m = (L - .1055613458 * a - .0638541728 * b) ** 3,
-        s = (L - .0894841775 * a - 1.291485548 * b) ** 3;
-  return [4.0767416621 * l - 3.3077115913 * m + .2309699292 * s,
-          -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s,
-          -.0041960863 * l - .7034186147 * m + 1.707614701 * s].map(c => clamp(toSrgb(Math.max(c, 0)), 0, 1));
-}
-
-// A glowing solid at a given temperature, from Planck's law through the CIE 1931 observer.
-function kelvin(T) {
-  const lobe = (x, a, m, s1, s2) => a * Math.exp(-.5 * ((x - m) / (x < m ? s1 : s2)) ** 2);
-  let X = 0, Y = 0, Z = 0;
-  for (let n = 380; n <= 780; n += 10) {
-    const w = n * 1e-9, B = 1 / (w ** 5 * (Math.exp(.014387769 / (w * T)) - 1)) * 1e-30;
-    X += B * (lobe(n, 1.056, 599.8, 37.9, 31) + lobe(n, .362, 442, 16, 26.7) + lobe(n, -.065, 501.1, 20.4, 26.2));
-    Y += B * (lobe(n, .821, 568.8, 46.9, 40.5) + lobe(n, .286, 530.9, 16.3, 31.1));
-    Z += B * (lobe(n, 1.217, 437, 11.8, 36) + lobe(n, .681, 459, 26, 13.8));
+  function rng(seed) {
+    // small repeatable random generator
+    let s = (seed * 2654435761) >>> 0 || 1;
+    return () => {
+      s ^= s << 13;
+      s >>>= 0;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      s >>>= 0;
+      return s / 4294967296;
+    };
   }
-  const c = [3.2406 * X - 1.5372 * Y - .4986 * Z, -.9689 * X + 1.8758 * Y + .0415 * Z, .0557 * X - .204 * Y + 1.057 * Z];
-  const low = Math.min(0, ...c), top = Math.max(...c.map(v => v - low));
-  return c.map(v => (v - low) / top);     // linear light, brightest channel at 1
-}
 
-function splitTop(s) {                    // split on commas that are not inside brackets
-  const out = []; let depth = 0, cur = '';
-  for (const ch of s) {
-    if (ch === '(') depth++; else if (ch === ')') depth--;
-    if (ch === ',' && !depth) { out.push(cur); cur = ''; } else cur += ch;
+  /* ───────────────────────── 2  Palettes ───────────────────────── */
+  // Cold end first. Named after what burns or glows in that colour.
+
+  const PALETTES = {
+    wood: "#120100 0%, #4a0a00 18%, #a81c00 36%, #f04a00 54%, #ff8f0a 70%, #ffd34a 85%, #fff6d0 100%",
+    coal: "#050102 0%, #2a0503 22%, #7a1000 42%, #d43300 62%, #ff7a14 80%, #ffd98a 100%",
+    lithium:
+      "#140005 0%, #5a0018 20%, #b8002c 42%, #ff1f46 64%, #ff7d86 84%, #ffe6e2 100%",
+    strontium:
+      "#160002 0%, #6e0506 24%, #d8160a 48%, #ff4a1c 68%, #ff9a5c 86%, #fff0dc 100%",
+    sodium:
+      "#160800 0%, #5c2600 22%, #c46200 44%, #ffa400 64%, #ffcf3d 82%, #fff8cf 100%",
+    boron:
+      "#001207 0%, #004a22 24%, #0a9a3c 48%, #5ce65a 70%, #c2ff9a 88%, #f8ffe8 100%",
+    copper:
+      "#00100f 0%, #00453f 22%, #008f78 44%, #1fd6a6 64%, #7df0ff 84%, #effffb 100%",
+    indium:
+      "#02031a 0%, #0c1466 24%, #1f38d6 48%, #4a86ff 68%, #a6d4ff 86%, #f2fbff 100%",
+    cesium:
+      "#0a0320 0%, #2b0c78 24%, #5a2bdc 48%, #8d78ff 70%, #ccc6ff 88%, #faf8ff 100%",
+    potassium:
+      "#10041a 0%, #471464 24%, #9436bc 48%, #d47be8 70%, #f4c4f4 88%, #fff6fd 100%",
+    neon: "#140204 0%, #6a0610 22%, #e4201a 48%, #ff5a2a 66%, #ffa27a 84%, #fff1e6 100%",
+    argon:
+      "#05021a 0%, #2a1080 24%, #5b3cf0 46%, #8f8bff 66%, #c9d2ff 86%, #ffffff 100%",
+    krypton:
+      "#04100c 0%, #1c4a3e 24%, #5b9c8a 48%, #aee0cc 70%, #e4fbe9 88%, #ffffff 100%",
+    xenon:
+      "#01081c 0%, #083a80 24%, #2a86d8 46%, #7fc8ff 66%, #d2efff 86%, #ffffff 100%",
+    radon:
+      "#0a0010 0%, #3c0052 20%, #a0006e 42%, #ff2a5e 62%, #ff9a50 82%, #fff2b8 100%",
+    hydrogen:
+      "#12010f 0%, #5e0a4a 24%, #c81f86 48%, #ff5aa8 68%, #ffb0c8 86%, #fff2f4 100%",
+    // oxide colours on heated titanium: straw, bronze, violet, blue, ice
+    titanium:
+      "#0d0410 0%, #3a0b3c 14%, #8a1f52 28%, #e0563a 42%, #ffb347 54%, #f7e6a6 63%, #6fd0c8 75%, #1f7fd0 87%, #14186a 100%",
+    // the four colours of the Amiga Workbench 1.3 screen
+    workbench:
+      "#000022 0%, #0055aa 34%, #0055aa 52%, #ffffff 68%, #ff8800 84%, #000022 100%",
+    vga: "#000000 0%, #5500aa 14%, #ff00aa 28%, #ff5500 42%, #ffff00 57%, #00ff55 71%, #00aaff 86%, #ffffff 100%",
+    aurora:
+      "#00060c 0%, #003a34 20%, #00a86b 40%, #5dffa0 58%, #8f8cff 78%, #ff8ad8 100%",
+    solar:
+      "#1a0300 0%, #6b1500 20%, #d94a00 42%, #ff8a12 60%, #ffc24a 78%, #ffe9b0 91%, #fffaf0 100%",
+    // for water: deep, body, shallow, then foam at 86% and the sun's glint at the very end
+    sea: "#000a30 0%, #00307c 20%, #0055aa 40%, #1c86dc 56%, #7fd0ff 72%, #ffffff 86%, #ffe2a0 94%, #ffc35a 100%",
+    sunset:
+      "#07091c 0%, #1b2342 18%, #3d4468 34%, #8a5a4e 50%, #d98a3c 64%, #ffc46a 76%, #fff1e2 86%, #ffe9a8 94%, #fff6cf 100%",
+    lagoon:
+      "#00151f 0%, #00495e 20%, #0093a0 42%, #35d3c0 60%, #a6f5dc 76%, #ffffff 86%, #fff6c8 100%",
+    mercury:
+      "#07080c 0%, #2a2f3a 24%, #6d7688 46%, #b9c2d0 66%, #eef2f8 86%, #ffffff 100%",
+    // for smoke and fog: from the deepest shade to full light
+    ash: "#07080b 0%, #20232a 20%, #4e535d 42%, #8f949c 64%, #d2d1cb 86%, #fffaf0 100%",
+    mist: "#020a16 0%, #0b2a4c 20%, #2c5f92 42%, #7eacd0 64%, #dfe9e6 86%, #fff5dc 100%",
+    iodine:
+      "#14021f 0%, #3d0a66 20%, #7a22c0 42%, #b660f2 64%, #e8bcff 86%, #fdf4ff 100%",
+    bromine:
+      "#1c0300 0%, #5c1000 20%, #b03208 42%, #e8702a 64%, #ffc08a 86%, #fff3e4 100%",
+    chlorine:
+      "#0b1401 0%, #2c4a06 20%, #6d9612 42%, #b5d23c 64%, #e4f39a 86%, #fbffe6 100%",
+    ink: "#000000 0%, #08080d 25%, #1a1a22 50%, #3a3a46 75%, #82828f 100%",
+    // metals: from what lies in shadow to what throws the lamp back
+    gold: "#0c0500 0%, #351801 13%, #7c4305 29%, #ba7c0c 45%, #e2ab27 60%, #ffd862 74%, #fff0b4 87%, #fffef4 100%",
+    rose: "#110403 0%, #421811 13%, #84412c 29%, #bb7152 45%, #e29f7c 60%, #fbcaab 74%, #ffe7d6 87%, #fffaf5 100%",
+    silver:
+      "#04060a 0%, #1d242d 15%, #4a5562 31%, #7f8c99 47%, #b3bfca 62%, #dbe3e9 75%, #f3f7f9 88%, #ffffff 100%",
+    mono: "#000000 0%, #ffffff 100%",
+  };
+
+  const paint = document.createElement("canvas");
+  paint.width = paint.height = 1;
+  const paintCtx = paint.getContext("2d", { willReadFrequently: true });
+  function rgb(css) {
+    // any CSS colour to 0..1 sRGB
+    paintCtx.clearRect(0, 0, 1, 1);
+    paintCtx.fillStyle = "#000";
+    paintCtx.fillStyle = css;
+    paintCtx.fillRect(0, 0, 1, 1);
+    const d = paintCtx.getImageData(0, 0, 1, 1).data;
+    return [d[0] / 255, d[1] / 255, d[2] / 255];
   }
-  out.push(cur);
-  return out.map(x => x.trim()).filter(Boolean);
-}
+  const toLin = (c) =>
+    c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  const toSrgb = (c) =>
+    c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  function oklab([r, g, b]) {
+    r = toLin(r);
+    g = toLin(g);
+    b = toLin(b);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b),
+      m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
+      s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ];
+  }
+  function unlab([L, a, b]) {
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3,
+      m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3,
+      s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [
+      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    ].map((c) => clamp(toSrgb(Math.max(c, 0)), 0, 1));
+  }
 
-function ramp(spec) {                     // palette text to 256 RGBA steps
-  const out = new Uint8Array(1024);
-  const k = /^(\d+(?:\.\d+)?)k$/i.exec(spec);
-  if (k) {
-    const T = clamp(+k[1], 700, 40000), cold = Math.max(620, T * .34);
-    for (let i = 0; i < 256; i++) {
-      const x = i / 255, t = cold + (T - cold) * Math.pow(x, .85), c = kelvin(t), gain = 5.2 * Math.pow(x, 2.1);
-      for (let j = 0; j < 3; j++) out[i * 4 + j] = 255 * toSrgb(1 - Math.exp(-c[j] * gain));
+  // A glowing solid at a given temperature, from Planck's law through the CIE 1931 observer.
+  function kelvin(T) {
+    const lobe = (x, a, m, s1, s2) =>
+      a * Math.exp(-0.5 * ((x - m) / (x < m ? s1 : s2)) ** 2);
+    let X = 0,
+      Y = 0,
+      Z = 0;
+    for (let n = 380; n <= 780; n += 10) {
+      const w = n * 1e-9,
+        B = (1 / (w ** 5 * (Math.exp(0.014387769 / (w * T)) - 1))) * 1e-30;
+      X +=
+        B *
+        (lobe(n, 1.056, 599.8, 37.9, 31) +
+          lobe(n, 0.362, 442, 16, 26.7) +
+          lobe(n, -0.065, 501.1, 20.4, 26.2));
+      Y +=
+        B *
+        (lobe(n, 0.821, 568.8, 46.9, 40.5) + lobe(n, 0.286, 530.9, 16.3, 31.1));
+      Z += B * (lobe(n, 1.217, 437, 11.8, 36) + lobe(n, 0.681, 459, 26, 13.8));
+    }
+    const c = [
+      3.2406 * X - 1.5372 * Y - 0.4986 * Z,
+      -0.9689 * X + 1.8758 * Y + 0.0415 * Z,
+      0.0557 * X - 0.204 * Y + 1.057 * Z,
+    ];
+    const low = Math.min(0, ...c),
+      top = Math.max(...c.map((v) => v - low));
+    return c.map((v) => (v - low) / top); // linear light, brightest channel at 1
+  }
+
+  function splitTop(s) {
+    // split on commas that are not inside brackets
+    const out = [];
+    let depth = 0,
+      cur = "";
+    for (const ch of s) {
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      if (ch === "," && !depth) {
+        out.push(cur);
+        cur = "";
+      } else cur += ch;
+    }
+    out.push(cur);
+    return out.map((x) => x.trim()).filter(Boolean);
+  }
+
+  function ramp(spec) {
+    // palette text to 256 RGBA steps
+    const out = new Uint8Array(1024);
+    const k = /^(\d+(?:\.\d+)?)k$/i.exec(spec);
+    if (k) {
+      const T = clamp(+k[1], 700, 40000),
+        cold = Math.max(620, T * 0.34);
+      for (let i = 0; i < 256; i++) {
+        const x = i / 255,
+          t = cold + (T - cold) * Math.pow(x, 0.85),
+          c = kelvin(t),
+          gain = 5.2 * Math.pow(x, 2.1);
+        for (let j = 0; j < 3; j++)
+          out[i * 4 + j] = 255 * toSrgb(1 - Math.exp(-c[j] * gain));
+        out[i * 4 + 3] = 255;
+      }
+      return out;
+    }
+    let stops = splitTop(PALETTES[spec] || spec).map((part) => {
+      const m = /\s([\d.]+)%$/.exec(part);
+      return {
+        at: m ? +m[1] / 100 : null,
+        lab: oklab(rgb(m ? part.slice(0, m.index) : part)),
+      };
+    });
+    if (stops.length < 2)
+      stops = [
+        { at: 0, lab: oklab([0, 0, 0]) },
+        { at: 1, lab: (stops[0] || { lab: [1, 0, 0] }).lab },
+      ];
+    stops.forEach((s, i) => {
+      if (s.at === null) s.at = i / (stops.length - 1);
+    });
+    for (let i = 0, j = 0; i < 256; i++) {
+      const x = i / 255;
+      while (j < stops.length - 2 && x > stops[j + 1].at) j++;
+      const a = stops[j],
+        b = stops[j + 1],
+        f = clamp((x - a.at) / (b.at - a.at || 1), 0, 1);
+      const c = unlab([0, 1, 2].map((n) => lerp(a.lab[n], b.lab[n], f)));
+      out[i * 4] = c[0] * 255;
+      out[i * 4 + 1] = c[1] * 255;
+      out[i * 4 + 2] = c[2] * 255;
       out[i * 4 + 3] = 255;
     }
     return out;
   }
-  let stops = splitTop(PALETTES[spec] || spec).map(part => {
-    const m = /\s([\d.]+)%$/.exec(part);
-    return { at: m ? +m[1] / 100 : null, lab: oklab(rgb(m ? part.slice(0, m.index) : part)) };
-  });
-  if (stops.length < 2) stops = [{ at: 0, lab: oklab([0, 0, 0]) }, { at: 1, lab: (stops[0] || { lab: [1, 0, 0] }).lab }];
-  stops.forEach((s, i) => { if (s.at === null) s.at = i / (stops.length - 1); });
-  for (let i = 0, j = 0; i < 256; i++) {
-    const x = i / 255;
-    while (j < stops.length - 2 && x > stops[j + 1].at) j++;
-    const a = stops[j], b = stops[j + 1], f = clamp((x - a.at) / (b.at - a.at || 1), 0, 1);
-    const c = unlab([0, 1, 2].map(n => lerp(a.lab[n], b.lab[n], f)));
-    out[i * 4] = c[0] * 255; out[i * 4 + 1] = c[1] * 255; out[i * 4 + 2] = c[2] * 255; out[i * 4 + 3] = 255;
-  }
-  return out;
-}
 
-/* ───────────────────────── 3  Shader library ───────────────────────── */
+  /* ───────────────────────── 3  Shader library ───────────────────────── */
 
-const VERT = `#version 300 es
+  const VERT = `#version 300 es
 out vec2 vUv;
 void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUv = p; gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
 
-const NOISE = `
+  const NOISE = `
 #define PI 3.14159265
 #define TAU 6.28318531
 uint hu(ivec2 c){
@@ -232,9 +326,9 @@ float fbm(vec2 p, float w){
 }
 `;
 
-// Everything a drawn effect can rely on. An effect supplies: vec4 phlo(vec2 p, float life)
-// p is in CSS px from the bottom left of the canvas. It returns linear light and coverage.
-const HEAD = `#version 300 es
+  // Everything a drawn effect can rely on. An effect supplies: vec4 phlo(vec2 p, float life)
+  // p is in CSS px from the bottom left of the canvas. It returns linear light and coverage.
+  const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 in vec2 vUv; out vec4 phloOut;
 uniform vec2 uSize; uniform vec4 uBox;
@@ -278,7 +372,7 @@ float zone(vec2 p){
 }
 `;
 
-const MAIN = `
+  const MAIN = `
 void main(){
   vec2 p = vUv * uSize, q = p;
   float sd = edge(p), rim = 0., band = 1.; vec2 n = vec2(0.);
@@ -321,12 +415,16 @@ void main(){
   phloOut = vec4(clamp(v, 0., 1.) * c.a, c.a);
 }`;
 
-/* ───────────────────────── 4  Effects ───────────────────────── */
-// res: rendered pixels per CSS px (before device density), so soft effects cost less than sharp ones.
+  /* ───────────────────────── 4  Effects ───────────────────────── */
+  // res: rendered pixels per CSS px (before device density), so soft effects cost less than sharp ones.
 
-const EFFECTS = Object.create(null);
+  const EFFECTS = Object.create(null);
 
-EFFECTS.plasma = { palette: 'titanium', from: 'all', res: .8, glsl: `
+  EFFECTS.plasma = {
+    palette: "titanium",
+    from: "all",
+    res: 0.8,
+    glsl: `
 float swirl(vec2 p, float t){                      // the 1993 sum of sines, folded through itself four times
   vec2 q = p;
   q += .95 * sin(q.yx * vec2(.62, .71) + vec2(t*.23, -t*.19) + uSeed);
@@ -368,10 +466,11 @@ vec4 phlo(vec2 p, float life){
     }
   }
   return vec4(c * (.72 + .28*min(life, 1.6)), zone(p) * smoothstep(.04, .62, life));
-}` };
+}`,
+  };
 
-// Fire is drawn from a heat field that section 5 keeps moving.
-const FLAME = `
+  // Fire is drawn from a heat field that section 5 keeps moving.
+  const FLAME = `
 uniform sampler2D uState; uniform float uHf; uniform vec2 uDir;
 float heatAt(vec2 p){ return textureLod(uState, p/uSize, 0.).r / ENC; }
 vec3 bloom(vec2 p){                                // light the flames throw on the air around them
@@ -396,7 +495,14 @@ vec3 sparks(vec2 p, float t, float rise){
   return s;
 }
 `;
-EFFECTS.fire = { palette: 'wood', from: 'bottom', res: 1, sim: 'fire', glsl: FLAME + `
+  EFFECTS.fire = {
+    palette: "wood",
+    from: "bottom",
+    res: 1,
+    sim: "fire",
+    glsl:
+      FLAME +
+      `
 vec4 phlo(vec2 p, float life){
   float t = uT, rise = 14.*sqrt(uHf), s = clamp(uHf*.11, 4.5, 26.);
   vec2 up = uDir*rise*t;
@@ -412,9 +518,17 @@ vec4 phlo(vec2 p, float life){
   float sa = clamp(max(sp.r, max(sp.g, sp.b)), 0., 1.);
   c = (c*a + sp)/max(max(a, sa), .001);
   return vec4(c, max(a, sa));
-}` };
+}`,
+  };
 
-EFFECTS.inferno = { palette: 'wood', from: 'bottom', res: 1, sim: 'inferno', glsl: FLAME + `
+  EFFECTS.inferno = {
+    palette: "wood",
+    from: "bottom",
+    res: 1,
+    sim: "inferno",
+    glsl:
+      FLAME +
+      `
 vec4 phlo(vec2 p, float life){
   float t = uT, rise = 14.*sqrt(uHf), s = clamp(uHf*.05, 5., 18.);
   vec2 up = uDir*rise*t;
@@ -439,9 +553,14 @@ vec4 phlo(vec2 p, float life){
     c = mix(c*a, m, solid)/max(mix(a, 1., solid), .001); a = mix(a, 1., solid);
   }
   return vec4(c, a);
-}` };
+}`,
+  };
 
-EFFECTS.lava = { palette: 'radon', from: 'all', res: 1, glsl: `
+  EFFECTS.lava = {
+    palette: "radon",
+    from: "all",
+    res: 1,
+    glsl: `
 vec4 phlo(vec2 p, float life){                      // wax blobs that warm up, rise, cool and sink
   vec2 o = p - uBox.xy; float H = uBox.w, t = uT*.62;
   float cw = clamp(H*.62, 58., 300.)*uScale, k = 10.5/cw, ix = floor(o.x/cw);
@@ -467,9 +586,14 @@ vec4 phlo(vec2 p, float life){                      // wax blobs that warm up, r
   float halo = exp(-max(f, 0.)*5.5/cw);
   vec3 liq = pal(.10 + .16*warm*(1. - hy*.6))*(.55 + .7*(1. - hy)) + pal(.42)*halo*halo*.34*warm;
   return vec4(mix(liq, wax, in_), zone(p)*smoothstep(.04, .5, life));
-}` };
+}`,
+  };
 
-EFFECTS.magma = { palette: 'coal', from: 'all', res: .85, glsl: `
+  EFFECTS.magma = {
+    palette: "coal",
+    from: "all",
+    res: 0.85,
+    glsl: `
 vec3 cells(vec2 x, float t){                        // distance to the nearest crack, and an id per plate
   vec2 c = floor(x), f = x - c, near = vec2(0.), at = vec2(0.); float best = 9.;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++){
@@ -502,16 +626,21 @@ vec4 phlo(vec2 p, float life){
   float flow = .5 + .5*fbm(s, t*.5), skin = 1. - abs(noise(s*2.3 + warp*2., t*.35));
   c = mix(c, pal(.42 + .40*flow + .20*skin*skin)*(.70 + .80*flow), melt);
   return vec4(c, zone(p)*smoothstep(.04, .4, life));
-}` };
+}`,
+  };
 
-EFFECTS.arc = { palette: 'argon', from: 'edges', res: 1.35, glsl: `
+  EFFECTS.arc = {
+    palette: "argon",
+    from: "edges",
+    res: 1.35,
+    glsl: `
 vec4 phlo(vec2 p, float life){                      // jagged filaments that cling to an edge, or span the element
   float t = uT, m = min(uBox.z, uBox.w), d0, amp, room = max(uBox.x, uBox.y);
   if (uFrom == 4){ d0 = edge(p) + 4. ; amp = clamp(m*.055, 3., 9.) + room*.38; }
   else if (uBox.w > uBox.z*1.4) { d0 = p.x - uBox.x - uBox.z*.5; amp = uBox.z*.34; }      // tall elements get a standing bolt
   else { d0 = p.y - uBox.y - uBox.w*.5; amp = uBox.w*.36; }
   amp *= (.45 + .75*uHeat);
-  vec3 c = vec3(0.); float on = smoothstep(0., .3, uHeat), L = 46.*uScale;
+  vec3 c = vec3(0.); float on = smoothstep(0., .3, uHeat), L = 46.*uScale*max(1., amp/34.);      // a wider swing gets larger bends, or the line would break up
   for (int i = 0; i < 4; i++){
     float fi = float(i); vec2 q = p/L*(1. + .35*fi) + vec2(fi*13.7, t*(.25 + .2*fi));
     float n = noise(q + vec2(t*.9, 0.), t*2.2) + .55*noise(q*2.6 + 5., t*5.1) + .32*noise(q*6.1 - 9., t*8.3) + .16*noise(q*14., t*11.);
@@ -525,9 +654,14 @@ vec4 phlo(vec2 p, float life){                      // jagged filaments that cli
   if (room > 0.) c *= smoothstep(0., max(room*.9, 4.), min(min(p.x, p.y), min(uSize.x - p.x, uSize.y - p.y)));   // die out before the canvas ends
   c = max(c - .014, 0.); float a = clamp(max(c.r, max(c.g, c.b)), 0., 1.);
   return vec4(c/max(a, .001), a);
-}` };
+}`,
+  };
 
-EFFECTS.aurora = { palette: 'aurora', from: 'all', res: .7, glsl: `
+  EFFECTS.aurora = {
+    palette: "aurora",
+    from: "all",
+    res: 0.7,
+    glsl: `
 vec4 phlo(vec2 p, float life){                      // curtains of light, hung from a slow wave
   vec2 o = p - uBox.xy; float H = uBox.w, t = uT*.55, u = clamp(H, 90., 620.)*uScale; vec3 c = vec3(0.);
   for (int i = 0; i < 4; i++){
@@ -543,9 +677,14 @@ vec4 phlo(vec2 p, float life){                      // curtains of light, hung f
   vec3 sky = pal(.05 + .11*(1. - o.y/H))*.7;
   vec2 sc = p/9.; vec2 so = fract(sc) - .2 - .6*h22(sc + 5.); float star = step(.955, h21(sc))*(.25 + .6*h21(sc + 9.))*exp(-dot(so, so)*260.);
   return vec4(sky + c + star*exp(-4.*dot(c, vec3(1.))), zone(p));
-}` };
+}`,
+  };
 
-EFFECTS.corona = { palette: 'solar', from: 'edges', res: 1, glsl: `
+  EFFECTS.corona = {
+    palette: "solar",
+    from: "edges",
+    res: 1,
+    glsl: `
 vec4 phlo(vec2 p, float life){                      // a small star the size of the element
   vec2 c0 = uBox.xy + uBox.zw*.5, d = p - c0; float t = uT, r = length(d), room = min(uBox.x, uBox.y);
   float R = min(uBox.z, uBox.w)*.5*(room > 4. ? 1. : .66), gap = max(room, R*.5); vec2 dir = d/max(r, .5);
@@ -564,15 +703,24 @@ vec4 phlo(vec2 p, float life){                      // a small star the size of 
     c = mix(c, k + pal(.9)*pow(max(1. - z, 0.), 3.)*.5, in_); al = mix(al, 1., in_);
   }
   return vec4(c, al);
-}` };
+}`,
+  };
 
-/* ── Water ──
+  /* ── Water ──
    Seen from above. A few travelling waves give the swell, a wave simulation adds everything that touches it,
    and a tide decides how much of the element is under water. Where rays of light cross, the floor lights up:
    the brightness is one over the area that a patch of light is squeezed into, worked out from the curve of the surface. */
 
-const WAVES = [[196, 0, 2.1], [131, .95, 1.45], [97, -1.15, 1.05], [79, 2.2, .78], [66, -2.4, .60], [43, .55, .30], [27, -1.7, .10]];   // length px, angle off the flow, height px
-const TIDE = `
+  const WAVES = [
+    [196, 0, 2.1],
+    [131, 0.95, 1.45],
+    [97, -1.15, 1.05],
+    [79, 2.2, 0.78],
+    [66, -2.4, 0.6],
+    [43, 0.55, 0.3],
+    [27, -1.7, 0.1],
+  ]; // length px, angle off the flow, height px
+  const TIDE = `
 uniform vec4 uWave[7]; uniform vec4 uTide; uniform vec2 uFlow;   // tide: level, reach, waves per second, 1 if there is a shore
 float span(){ return uFrom == 2 || uFrom == 3 || uFrom == 6 ? uBox.z : uFrom == 4 || uFrom == 5 ? min(uBox.z, uBox.w)*.5 : uBox.w; }
 float beach(vec2 p){                               // height of the ground: 0 where the water comes from, 1 at the far side
@@ -595,7 +743,14 @@ float bank(vec2 p){                                // text stands on a sandbank,
 float ground(vec2 p){ return beach(p) + bank(p); }
 `;
 
-EFFECTS.water = { palette: 'sea', from: 'all', res: 1, sim: 'water', glsl: TIDE + `
+  EFFECTS.water = {
+    palette: "sea",
+    from: "all",
+    res: 1,
+    sim: "water",
+    glsl:
+      TIDE +
+      `
 #define OWN_FILL
 uniform sampler2D uState, uSlope; uniform vec2 uSun; uniform float uCell;
 float lace(vec2 p, float t){                        // foam breaks up into a net: distance to the nearest thread
@@ -681,14 +836,15 @@ vec4 phlo(vec2 p, float life){
   float ga = clamp(max(glint.r, max(glint.g, glint.b))*sheen, 0., 1.); v += glint*sheen; al = max(al, ga);
   float drift = fa*wet; v = mix(v, pal(.86)*.95, drift*.8); al = max(al, drift*.8);
   return vec4(v/max(al, .001), al*smoothstep(.02, .35, life));
-}` };
+}`,
+  };
 
-/* ── Smoke and fog ──
+  /* ── Smoke and fog ──
    One gas, two habits: smoke rises from where it is fed, fog lies in a bank and closes again after it is stirred.
    A fluid simulation carries it (section 5) and one lamp lights it. The light is followed from the lamp through the gas,
    so thick parts shade what lies behind them, and solid things throw shafts. */
 
-const GAS = `
+  const GAS = `
 uniform vec4 uGas, uLamp; uniform vec2 uWind, uPhase;       // gas: 1 for fog, level, speed, size of a puff. lamp: place, reach, power
 float along(vec2 p){                               // 0 at the side the gas comes from, 1 at the far side
   vec2 q = (p - uBox.xy)/uBox.zw;
@@ -707,7 +863,7 @@ float bank(vec2 p, float t){                       // how thick the fog wants to
 }
 `;
 
-const CLOUD = `
+  const CLOUD = `
 #define OWN_FILL
 #define OWN_CALM
 uniform sampler2D uState, uFlow, uLight; uniform float uLayer, uWipe;
@@ -744,15 +900,37 @@ vec4 phlo(vec2 p, float life){
   }
   return vec4(c, a);
 }`;
-EFFECTS.smoke = { palette: 'ash', from: 'bottom', res: .8, sim: 'gas', gas: 1, glsl: GAS + CLOUD };
-EFFECTS.fog = { palette: 'mist', from: 'bottom', res: .7, sim: 'gas', gas: 2, same: 'smoke', glsl: GAS + CLOUD };
+  EFFECTS.smoke = {
+    palette: "ash",
+    from: "bottom",
+    res: 0.8,
+    sim: "gas",
+    gas: 1,
+    glsl: GAS + CLOUD,
+  };
+  EFFECTS.fog = {
+    palette: "mist",
+    from: "bottom",
+    res: 0.7,
+    sim: "gas",
+    gas: 2,
+    same: "smoke",
+    glsl: GAS + CLOUD,
+  };
 
-/* ── Gold ──
+  /* ── Gold ──
    Metal that does not move. The shapes come from the page: letters and boxes become a landscape (section 5), and this lights it.
    What you see is what the metal reflects: a studio with a horizon and lamps, itself, the page around it, and your pointer. */
 
-const FINISH = { satin: 0, mirror: 1, brushed: 2, spun: 3, hammered: 4, leaf: 5 };
-const METAL = `
+  const FINISH = {
+    satin: 0,
+    mirror: 1,
+    brushed: 2,
+    spun: 3,
+    hammered: 4,
+    leaf: 5,
+  };
+  const METAL = `
 #define OWN_FILL
 #define OWN_CALM
 uniform sampler2D uRelief, uDeep; uniform vec4 uLamp, uForm, uEye; uniform vec3 uAround; uniform float uGleam; uniform int uFinish;     // form: bevel, rim, depth, plate
@@ -840,13 +1018,20 @@ vec4 phlo(vec2 p, float life){
   }
   return vec4(c, a);
 }`;
-EFFECTS.gold = { palette: 'gold', from: 'all', res: 1, sim: 'relief', metal: true, glsl: METAL };
+  EFFECTS.gold = {
+    palette: "gold",
+    from: "all",
+    res: 1,
+    sim: "relief",
+    metal: true,
+    glsl: METAL,
+  };
 
-/* ───────────────────────── 5  Simulations ───────────────────────── */
-// The 1993 fire effect copied each pixel upwards, blurred it and cooled it a little.
-// This is the same loop on the GPU, carried by a swirling wind instead of a straight one.
+  /* ───────────────────────── 5  Simulations ───────────────────────── */
+  // The 1993 fire effect copied each pixel upwards, blurred it and cooled it a little.
+  // This is the same loop on the GPU, carried by a swirling wind instead of a straight one.
 
-const FIRE_STEP = `
+  const FIRE_STEP = `
 uniform sampler2D uPrev; uniform float uDt, uHf, uCell; uniform vec2 uDir;
 float H(vec2 p){ return texture(uPrev, p/uSize).r / ENC; }
 float source(vec2 p){                              // distance from the burning edge, in px
@@ -892,51 +1077,92 @@ void main(){
   phloOut = vec4(clamp(h, 0., 1.6)*ENC, 0., 0., 1.);
 }`;
 
-const plain = () => gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-function mips(t) {                         // smaller copies of the heat field, used as light bloom
-  gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST);
-}
-class FireSim {
-  constructor() { this.a = this.b = null; this.warm = true; }
-  fit(b) {
-    const cell = clamp(Math.sqrt(b.W * b.H / 46000), 1.5, 7), w = Math.max(8, Math.ceil(b.W / cell)), h = Math.max(8, Math.ceil(b.H / cell));
-    this.cell = b.W / w;
-    if (this.a && this.a.w === w && this.a.h === h) return;
-    const old = this.a;
-    drop(this.b);
-    this.a = target(w, h, 'r'); this.b = target(w, h, 'r');
-    if (old) { use('copy'); tex(0, 'uPrev', old.tex); into(this.a); drop(old); }
+  const plain = () =>
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  function mips(t) {
+    // smaller copies of the heat field, used as light bloom
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      gl.LINEAR_MIPMAP_NEAREST,
+    );
   }
-  flame(b) {                                       // flame height in px
-    const room = b.from === FROM.left || b.from === FROM.right ? b.w : b.h;
-    const h = b.from === FROM.edges || b.from === FROM.text ? Math.max(b.bleed[0] * .85, Math.min(room * .42, 90)) : room * .92 + b.bleed[0] * .5;
-    return Math.max(14, h * (.22 + .78 * b.P.heat));
-  }
-  step(b, dt) {
-    if (!use('fire-step')) return false;
-    this.fit(b);
-    if (this.warm) { this.warm = false; dt = b.still ? 2.2 : .9; }      // start already burning
-    const n = clamp(Math.ceil(dt / .02), 0, dt > .5 ? 110 : 3), d = n ? Math.min(dt / n, .022) : 0;
-    const hf = b.hf = this.flame(b), t0 = b.t - d * n;
-    use('fire-step');
-    for (let i = 0; i < n; i++) {
-      b.uniforms(t0 + d * (i + 1));
-      f1('uDt', d); f1('uHf', hf); f1('uCell', this.cell); f2('uDir', b.dir[0], b.dir[1]);
-      tex(4, 'uPrev', this.a.tex); plain();
-      into(this.b);
-      [this.a, this.b] = [this.b, this.a];
+  class FireSim {
+    constructor() {
+      this.a = this.b = null;
+      this.warm = true;
     }
-    return true;
+    fit(b) {
+      const cell = clamp(Math.sqrt((b.W * b.H) / 46000), 1.5, 7),
+        w = Math.max(8, Math.ceil(b.W / cell)),
+        h = Math.max(8, Math.ceil(b.H / cell));
+      this.cell = b.W / w;
+      if (this.a && this.a.w === w && this.a.h === h) return;
+      const old = this.a;
+      drop(this.b);
+      this.a = target(w, h, "r");
+      this.b = target(w, h, "r");
+      if (old) {
+        use("copy");
+        tex(0, "uPrev", old.tex);
+        into(this.a);
+        drop(old);
+      }
+    }
+    flame(b) {
+      // flame height in px
+      const room = b.from === FROM.left || b.from === FROM.right ? b.w : b.h;
+      const h =
+        b.from === FROM.edges || b.from === FROM.text
+          ? Math.max(b.bleed[0] * 0.85, Math.min(room * 0.42, 90))
+          : room * 0.92 + b.bleed[0] * 0.5;
+      return Math.max(14, h * (0.22 + 0.78 * b.P.heat));
+    }
+    step(b, dt) {
+      if (!use("fire-step")) return false;
+      this.fit(b);
+      if (this.warm) {
+        this.warm = false;
+        dt = b.still ? 2.2 : 0.9;
+      } // start already burning
+      const n = clamp(Math.ceil(dt / 0.02), 0, dt > 0.5 ? 110 : 3),
+        d = n ? Math.min(dt / n, 0.022) : 0;
+      const hf = (b.hf = this.flame(b)),
+        t0 = b.t - d * n;
+      use("fire-step");
+      for (let i = 0; i < n; i++) {
+        b.uniforms(t0 + d * (i + 1));
+        f1("uDt", d);
+        f1("uHf", hf);
+        f1("uCell", this.cell);
+        f2("uDir", b.dir[0], b.dir[1]);
+        tex(4, "uPrev", this.a.tex);
+        plain();
+        into(this.b);
+        [this.a, this.b] = [this.b, this.a];
+      }
+      return true;
+    }
+    bind(b) {
+      mips(this.a.tex);
+      tex(4, "uState", this.a.tex);
+      f1("uHf", b.hf);
+      f2("uDir", b.dir[0], b.dir[1]);
+    }
+    free() {
+      drop(this.a);
+      drop(this.b);
+      this.a = this.b = null;
+    }
   }
-  bind(b) { mips(this.a.tex); tex(4, 'uState', this.a.tex); f1('uHf', b.hf); f2('uDir', b.dir[0], b.dir[1]); }
-  free() { drop(this.a); drop(this.b); this.a = this.b = null; }
-}
 
-// A small fluid solver: heat lifts air, pressure pushes back, and solids stand in the way.
-// Solids also store heat, and carry it with them when they move.
+  // A small fluid solver: heat lifts air, pressure pushes back, and solids stand in the way.
+  // Solids also store heat, and carry it with them when they move.
 
-const BURNERS = `
+  const BURNERS = `
 float burner(vec2 p, float t, float hf){            // separate jets along the floor, each with its own mood
   float x = p.x/(min(hf*.17, uBox.z*.20) + 22.);
   float a = smoothstep(.02, .50, noise(vec2(x + t*.045, 3.), t*.35) + .17);
@@ -946,7 +1172,7 @@ float burner(vec2 p, float t, float hf){            // separate jets along the f
   float b = .74 + .46*noise(vec2(x*3.1 - t*.5, 9.), t*1.7) + .30*noise(vec2(x*8. + t*1.3, 21.), t*3.6);
   return a * clamp(b, 0., 1.5);
 }`;
-const WALLS = `
+  const WALLS = `
 uniform sampler2D uPrs; uniform vec2 uTexel; uniform vec4 uShut; uniform float uHard;     // closed sides: left, right, bottom, top
 float at(vec2 o, float c){
   vec2 q = vUv + o*uTexel; vec4 past = vec4(step(q.x, 0.), step(1., q.x), step(q.y, 0.), step(1., q.y));
@@ -954,15 +1180,17 @@ float at(vec2 o, float c){
   float s = uHasMask > .5 ? texture(uMask, q).b*uHard : 0.;
   return mix(texture(uPrs, q).x, c, step(.5, s));
 }`;
-const INF = {
-  curl: `
+  const INF = {
+    curl: `
 uniform sampler2D uVel; uniform vec2 uTexel;
 void main(){
   float l = texture(uVel, vUv - vec2(uTexel.x, 0.)).y, r = texture(uVel, vUv + vec2(uTexel.x, 0.)).y;
   float b = texture(uVel, vUv - vec2(0., uTexel.y)).x, t = texture(uVel, vUv + vec2(0., uTexel.y)).x;
   phloOut = vec4(.5*((r - l) - (t - b)), 0., 0., 1.);
 }`,
-  move: BURNERS + `
+    move:
+      BURNERS +
+      `
 uniform sampler2D uVel, uCurl, uState; uniform vec2 uTexel; uniform float uDt, uHf, uCell; uniform vec4 uMvBox[6]; uniform vec2 uMvBy[6];
 void main(){
   vec2 p = vUv*uSize; float t = uT, U = 14.*sqrt(uHf);
@@ -981,7 +1209,9 @@ void main(){
   if (s > .01){ vec2 m = vec2(0.); for (int i = 0; i < 6; i++) if (p.x > uMvBox[i].x && p.y > uMvBox[i].y && p.x < uMvBox[i].z && p.y < uMvBox[i].w) m = uMvBy[i]; v = mix(v, m/max(uDt, .004), smoothstep(.2, .6, s)); }
   phloOut = vec4(clamp(v, -2600., 2600.), 0., 1.);
 }`,
-  div: BURNERS + `
+    div:
+      BURNERS +
+      `
 uniform sampler2D uVel; uniform vec2 uTexel; uniform float uHf;
 void main(){
   float l = texture(uVel, vUv - vec2(uTexel.x, 0.)).x, r = texture(uVel, vUv + vec2(uTexel.x, 0.)).x;
@@ -992,13 +1222,17 @@ void main(){
   float puff = burner(p, uT, uHf) * smoothstep(hb, 0., y) * smoothstep(0., .22, uHeat) * uSize.x*uTexel.x * 1.8*14.*sqrt(uHf)/hb;
   phloOut = vec4(.5*(r - l + t - b) - puff, 0., 0., 1.);
 }`,
-  press: WALLS + `
+    press:
+      WALLS +
+      `
 uniform sampler2D uDiv;
 void main(){
   float c = texture(uPrs, vUv).x;
   phloOut = vec4(.25*(at(vec2(-1., 0.), c) + at(vec2(1., 0.), c) + at(vec2(0., -1.), c) + at(vec2(0., 1.), c) - texture(uDiv, vUv).x), 0., 0., 1.);
 }`,
-  project: WALLS + `
+    project:
+      WALLS +
+      `
 uniform sampler2D uVel; uniform float uHf;
 void main(){
   float c = texture(uPrs, vUv).x; vec2 v = texture(uVel, vUv).xy;
@@ -1008,7 +1242,9 @@ void main(){
   float air = 14.*sqrt(uHf)*.45; if (rim.x > .5) v.x = max(v.x, air); if (rim.y > .5) v.x = min(v.x, -air); if (rim.z > .5) v.y = max(v.y, air); if (rim.w > .5) v.y = min(v.y, -air);
   phloOut = vec4(v, 0., 1.);
 }`,
-  heat: BURNERS + `
+    heat:
+      BURNERS +
+      `
 uniform sampler2D uPrev, uVel; uniform vec2 uTexel; uniform float uDt, uHf, uCell; uniform vec4 uMvBox[6]; uniform vec2 uMvBy[6];
 void main(){
   vec2 p = vUv*uSize; float t = uT, U = 14.*sqrt(uHf), tau = uHf/U;
@@ -1045,197 +1281,448 @@ void main(){
     T -= uDt*(.012 + .085*T*T*T + .035*T);
   }
   phloOut = vec4(clamp(h, 0., 1.6), clamp(T, 0., 1.5), 0., 1.);
-}` };
+}`,
+  };
 
-class InfernoSim {
-  constructor() { this.t = {}; this.warm = true; }
-  fit(b) {
-    const c1 = clamp(Math.sqrt(b.W * b.H / 21000), 3, 14), c2 = clamp(Math.sqrt(b.W * b.H / 92000), 1.6, 7), T = this.t;
-    const w = Math.ceil(b.W / c1), h = Math.ceil(b.H / c1), hw = Math.ceil(b.W / c2), hh = Math.ceil(b.H / c2);
-    this.cell = b.W / hw;
-    if (T.vel && T.vel.w === w && T.vel.h === h && T.heat.w === hw && T.heat.h === hh) return;
-    const old = T.heat; T.heat = null; this.free();
-    for (const [n, k] of [['vel', 'rg'], ['vel2', 'rg'], ['prs', 'r'], ['prs2', 'r'], ['div', 'r'], ['curl', 'r']]) T[n] = target(w, h, k);
-    T.heat = target(hw, hh, 'rg'); T.heat2 = target(hw, hh, 'rg');
-    if (old) { use('copy'); tex(0, 'uPrev', old.tex); into(T.heat); drop(old); }
-  }
-  pass(b, key, t, out, inputs, more) {
-    use('inf-' + key); b.uniforms(t);
-    f2('uTexel', 1 / out.w, 1 / out.h); f1('uDt', this.dt); f1('uHf', b.hf); f1('uCell', this.cell); f4('uShut', 0, 0, 1, 0); f1('uHard', 1);
-    let u = 4; for (const n in inputs) { tex(u++, n, inputs[n].tex); plain(); }
-    if (more) more();
-    into(out);
-  }
-  step(b, dt) {
-    for (const k in INF) if (!use('inf-' + k)) return false;
-    this.fit(b);
-    if (this.warm) { this.warm = false; this.lead = 40; if (b.still) dt = 3; }
-    if (this.lead > 0 && !b.still && dt) { this.lead--; dt = Math.max(dt, .06); }      // catch up over the first frames
-    const n = clamp(Math.ceil(dt / .021), 0, b.still ? 130 : 3), d = this.dt = n ? Math.min(dt / n, .022) : 0, T = this.t;
-    b.hf = Math.max(40, Math.min(b.h * .74, b.w * 1.7) * (.3 + .7 * b.P.heat));
-    // where each solid is, and how far it moved since the last step
-    const box = new Float32Array(24), by = new Float32Array(12);
-    if (b.mask) b.mask.items.filter(i => i.role === 'solid').slice(0, 6).forEach((it, i) => {
-      const [x, y, w, h] = it.at, m = 3; box.set([x - m, b.H - y - h - m, x + w + m, b.H - y + m], i * 4); by.set([it.dx / (n || 1), -it.dy / (n || 1)], i * 2);
-    });
-    const solids = () => { gl.uniform4fv(at('uMvBox[0]'), box); gl.uniform2fv(at('uMvBy[0]'), by); };
-    for (let i = 0; i < n; i++) {
-      const t = b.t - d * (n - 1 - i);
-      this.pass(b, 'curl', t, T.curl, { uVel: T.vel });
-      this.pass(b, 'move', t, T.vel2, { uVel: T.vel, uCurl: T.curl, uState: T.heat }, solids); [T.vel, T.vel2] = [T.vel2, T.vel];
-      this.pass(b, 'div', t, T.div, { uVel: T.vel });
-      use('inf-press'); b.uniforms(t); f2('uTexel', 1 / T.prs.w, 1 / T.prs.h); f4('uShut', 0, 0, 1, 0); f1('uHard', 1);
-      for (let j = 0; j < 18; j++) { tex(4, 'uPrs', T.prs.tex); tex(5, 'uDiv', T.div.tex); into(T.prs2); [T.prs, T.prs2] = [T.prs2, T.prs]; }
-      this.pass(b, 'project', t, T.vel2, { uPrs: T.prs, uVel: T.vel }); [T.vel, T.vel2] = [T.vel2, T.vel];
-      this.pass(b, 'heat', t, T.heat2, { uPrev: T.heat, uVel: T.vel }, solids); [T.heat, T.heat2] = [T.heat2, T.heat];
+  class InfernoSim {
+    constructor() {
+      this.t = {};
+      this.warm = true;
     }
-    return true;
+    fit(b) {
+      const c1 = clamp(Math.sqrt((b.W * b.H) / 21000), 3, 14),
+        c2 = clamp(Math.sqrt((b.W * b.H) / 92000), 1.6, 7),
+        T = this.t;
+      const w = Math.ceil(b.W / c1),
+        h = Math.ceil(b.H / c1),
+        hw = Math.ceil(b.W / c2),
+        hh = Math.ceil(b.H / c2);
+      this.cell = b.W / hw;
+      if (
+        T.vel &&
+        T.vel.w === w &&
+        T.vel.h === h &&
+        T.heat.w === hw &&
+        T.heat.h === hh
+      )
+        return;
+      const old = T.heat;
+      T.heat = null;
+      this.free();
+      for (const [n, k] of [
+        ["vel", "rg"],
+        ["vel2", "rg"],
+        ["prs", "r"],
+        ["prs2", "r"],
+        ["div", "r"],
+        ["curl", "r"],
+      ])
+        T[n] = target(w, h, k);
+      T.heat = target(hw, hh, "rg");
+      T.heat2 = target(hw, hh, "rg");
+      if (old) {
+        use("copy");
+        tex(0, "uPrev", old.tex);
+        into(T.heat);
+        drop(old);
+      }
+    }
+    pass(b, key, t, out, inputs, more) {
+      use("inf-" + key);
+      b.uniforms(t);
+      f2("uTexel", 1 / out.w, 1 / out.h);
+      f1("uDt", this.dt);
+      f1("uHf", b.hf);
+      f1("uCell", this.cell);
+      f4("uShut", 0, 0, 1, 0);
+      f1("uHard", 1);
+      let u = 4;
+      for (const n in inputs) {
+        tex(u++, n, inputs[n].tex);
+        plain();
+      }
+      if (more) more();
+      into(out);
+    }
+    step(b, dt) {
+      for (const k in INF) if (!use("inf-" + k)) return false;
+      this.fit(b);
+      if (this.warm) {
+        this.warm = false;
+        this.lead = 40;
+        if (b.still) dt = 3;
+      }
+      if (this.lead > 0 && !b.still && dt) {
+        this.lead--;
+        dt = Math.max(dt, 0.06);
+      } // catch up over the first frames
+      const n = clamp(Math.ceil(dt / 0.021), 0, b.still ? 130 : 3),
+        d = (this.dt = n ? Math.min(dt / n, 0.022) : 0),
+        T = this.t;
+      b.hf = Math.max(
+        40,
+        Math.min(b.h * 0.74, b.w * 1.7) * (0.3 + 0.7 * b.P.heat),
+      );
+      // where each solid is, and how far it moved since the last step
+      const box = new Float32Array(24),
+        by = new Float32Array(12);
+      if (b.mask)
+        b.mask.items
+          .filter((i) => i.role === "solid")
+          .slice(0, 6)
+          .forEach((it, i) => {
+            const [x, y, w, h] = it.at,
+              m = 3;
+            box.set([x - m, b.H - y - h - m, x + w + m, b.H - y + m], i * 4);
+            by.set([it.dx / (n || 1), -it.dy / (n || 1)], i * 2);
+          });
+      const solids = () => {
+        gl.uniform4fv(at("uMvBox[0]"), box);
+        gl.uniform2fv(at("uMvBy[0]"), by);
+      };
+      for (let i = 0; i < n; i++) {
+        const t = b.t - d * (n - 1 - i);
+        this.pass(b, "curl", t, T.curl, { uVel: T.vel });
+        this.pass(
+          b,
+          "move",
+          t,
+          T.vel2,
+          { uVel: T.vel, uCurl: T.curl, uState: T.heat },
+          solids,
+        );
+        [T.vel, T.vel2] = [T.vel2, T.vel];
+        this.pass(b, "div", t, T.div, { uVel: T.vel });
+        use("inf-press");
+        b.uniforms(t);
+        f2("uTexel", 1 / T.prs.w, 1 / T.prs.h);
+        f4("uShut", 0, 0, 1, 0);
+        f1("uHard", 1);
+        for (let j = 0; j < 18; j++) {
+          tex(4, "uPrs", T.prs.tex);
+          tex(5, "uDiv", T.div.tex);
+          into(T.prs2);
+          [T.prs, T.prs2] = [T.prs2, T.prs];
+        }
+        this.pass(b, "project", t, T.vel2, { uPrs: T.prs, uVel: T.vel });
+        [T.vel, T.vel2] = [T.vel2, T.vel];
+        this.pass(
+          b,
+          "heat",
+          t,
+          T.heat2,
+          { uPrev: T.heat, uVel: T.vel },
+          solids,
+        );
+        [T.heat, T.heat2] = [T.heat2, T.heat];
+      }
+      return true;
+    }
+    bind(b) {
+      mips(this.t.heat.tex);
+      tex(4, "uState", this.t.heat.tex);
+      f1("uHf", b.hf);
+      f2("uDir", 0, 1);
+    }
+    free() {
+      for (const k in this.t) {
+        drop(this.t[k]);
+        delete this.t[k];
+      }
+    }
   }
-  bind(b) { mips(this.t.heat.tex); tex(4, 'uState', this.t.heat.tex); f1('uHf', b.hf); f2('uDir', 0, 1); }
-  free() { for (const k in this.t) { drop(this.t[k]); delete this.t[k]; } }
-}
 
-const SIMS = { fire: FireSim, inferno: InfernoSim };
+  const SIMS = { fire: FireSim, inferno: InfernoSim };
 
-/* ───────────────────────── 6  GPU ───────────────────────── */
-// Browsers allow about 16 WebGL contexts per page, so the whole page shares one.
-// Every element is drawn into a corner of one hidden canvas, then copied to its own.
+  /* ───────────────────────── 6  GPU ───────────────────────── */
+  // Browsers allow about 16 WebGL contexts per page, so the whole page shares one.
+  // Every element is drawn into a corner of one hidden canvas, then copied to its own.
 
-const gpu = { canvas: null, failed: false, lost: false, float: false, as: {}, progs: {}, rows: new Map(), tick: 0 };
-let gl = null, prog = null;
+  const gpu = {
+    canvas: null,
+    failed: false,
+    lost: false,
+    float: false,
+    as: {},
+    progs: {},
+    rows: new Map(),
+    tick: 0,
+  };
+  let gl = null,
+    prog = null;
 
-const enc = () => `#define ENC ${gpu.float ? '1.' : '.6'}\n`;
-const SOURCES = {
-  'copy': () => `#version 300 es
+  const enc = () => `#define ENC ${gpu.float ? "1." : ".6"}\n`;
+  const SOURCES = {
+    copy: () => `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uPrev; void main(){ o = texture(uPrev, vUv); }`,
-  // blurs each mask channel by its own radius
-  'blur': () => `#version 300 es
+    // blurs each mask channel by its own radius
+    blur: () => `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uPrev; uniform vec2 uStep; uniform vec3 uSigma;
 void main(){
   vec3 s = vec3(0.), w = vec3(0.);
   for (int i = -10; i <= 10; i++){ float x = float(i); vec3 k = exp(-.5*x*x/(uSigma*uSigma)); s += k*texture(uPrev, vUv + uStep*x).rgb; w += k; }
   o = vec4(s/w, 1.);
 }`,
-  'fire-step': () => HEAD + enc() + FIRE_STEP,
-};
-for (const k in INF) SOURCES['inf-' + k] = () => HEAD + enc() + INF[k];
-
-function boot() {
-  if (gl) return !gpu.lost;
-  if (gpu.failed) return false;
-  const c = gpu.canvas = document.createElement('canvas');
-  c.width = c.height = 256;
-  gl = c.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
-  if (!gl) { gpu.failed = true; return false; }
-  c.addEventListener('webglcontextlost', e => { e.preventDefault(); gpu.lost = true; });
-  c.addEventListener('webglcontextrestored', () => { gpu.lost = false; prepare(); for (const b of burners.values()) b.forget(); });
-  prepare();
-  return true;
-}
-
-function prepare() {
-  gpu.progs = {}; gpu.rows.clear(); prog = null;
-  gpu.par = gl.getExtension('KHR_parallel_shader_compile');
-  gl.getExtension('EXT_color_buffer_float'); gl.getExtension('EXT_color_buffer_half_float');
-  gl.bindVertexArray(gl.createVertexArray());
-  gl.disable(gl.BLEND); gl.disable(gl.DITHER);
-  // some phones can only draw into four-channel float textures, a few into none at all
-  gpu.float = true; gpu.as = {};
-  const works = kind => {
-    const t = target(4, 4, kind); let ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-    if (ok) { gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.generateMipmap(gl.TEXTURE_2D); }
-    if (gl.getError() !== gl.NO_ERROR) ok = false;
-    drop(t); return ok;
+    "fire-step": () => HEAD + enc() + FIRE_STEP,
   };
-  gpu.float = works('rgba');
-  for (const k of ['r', 'rg']) if (gpu.float && !works(k)) gpu.as[k] = 'rgba';
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gpu.pal = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, gpu.pal);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-  filter(gl.LINEAR);
-  gpu.none = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, gpu.none);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-  filter(gl.NEAREST);
-}
+  for (const k in INF) SOURCES["inf-" + k] = () => HEAD + enc() + INF[k];
 
-function filter(f) {
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-}
-
-function target(w, h, kind) {             // a texture that can be drawn into
-  const half = gpu.float && kind !== 'byte';
-  kind = gpu.as[kind] || kind;
-  const [inner, fmt] = !half ? [gl.RGBA8, gl.RGBA] : kind === 'r' ? [gl.R16F, gl.RED] : kind === 'rg' ? [gl.RG16F, gl.RG] : [gl.RGBA16F, gl.RGBA];
-  const t = { w, h, tex: gl.createTexture(), fbo: gl.createFramebuffer() };
-  gl.bindTexture(gl.TEXTURE_2D, t.tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, inner, w, h, 0, fmt, half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
-  filter(gl.LINEAR);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
-  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  return t;
-}
-function drop(t) { if (t && gl) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); } }
-
-function into(t, x = 0, y = 0, w = t.w, h = t.h) {       // run the current program over a target
-  gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fbo : null);
-  gl.viewport(x, y, w, h);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-}
-
-function use(key) {                       // compile on first use, without blocking where the browser allows it
-  let p = gpu.progs[key];
-  if (!p) {
-    p = gpu.progs[key] = { h: gl.createProgram(), u: {}, ok: false, bad: false };
-    const add = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p.h, s); return s; };
-    const src = SOURCES[key] ? SOURCES[key]() : HEAD + enc() + EFFECTS[key].glsl + MAIN;
-    p.sh = [add(gl.VERTEX_SHADER, VERTS[key] ? VERTS[key]() : VERT), add(gl.FRAGMENT_SHADER, src)];
-    gl.linkProgram(p.h);
-  }
-  if (!p.ok) {
-    if (p.bad || gpu.par && !cfg.sync && !gl.getProgramParameter(p.h, gpu.par.COMPLETION_STATUS_KHR)) return null;
-    if (!gl.getProgramParameter(p.h, gl.LINK_STATUS)) {
-      p.bad = true;
-      console.error('Phlogiston: the "' + key + '" shader did not compile\n' + (gl.getShaderInfoLog(p.sh[1]) || gl.getShaderInfoLog(p.sh[0]) || gl.getProgramInfoLog(p.h)));
-      return null;
+  function boot() {
+    if (gl) return !gpu.lost;
+    if (gpu.failed) return false;
+    const c = (gpu.canvas = document.createElement("canvas"));
+    c.width = c.height = 256;
+    gl = c.getContext("webgl2", {
+      alpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: "high-performance",
+    });
+    if (!gl) {
+      gpu.failed = true;
+      return false;
     }
-    p.ok = true;
+    c.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      gpu.lost = true;
+    });
+    c.addEventListener("webglcontextrestored", () => {
+      gpu.lost = false;
+      prepare();
+      for (const b of burners.values()) b.forget();
+    });
+    prepare();
+    return true;
   }
-  if (prog !== p) { gl.useProgram(p.h); prog = p; }
-  return p;
-}
-const at = n => n in prog.u ? prog.u[n] : prog.u[n] = gl.getUniformLocation(prog.h, n);
-const i1 = (n, a) => gl.uniform1i(at(n), a), f1 = (n, a) => gl.uniform1f(at(n), a), f2 = (n, a, b) => gl.uniform2f(at(n), a, b),
-      f3 = (n, a, b, c) => gl.uniform3f(at(n), a, b, c), f4 = (n, a, b, c, d) => gl.uniform4f(at(n), a, b, c, d);
-function tex(unit, name, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); i1(name, unit); }
 
-function rowFor(spec) {                   // each palette gets one row of a small shared texture
-  let r = gpu.rows.get(spec);
-  if (!r) {
-    let n = gpu.rows.size;
-    if (n >= 64) {                        // full: reuse the row that has rested longest
-      let old, key;
-      for (const [k, v] of gpu.rows) if (!old || v.used < old.used) { old = v; key = k; }
-      gpu.rows.delete(key); n = old.n;
+  function prepare() {
+    gpu.progs = {};
+    gpu.rows.clear();
+    prog = null;
+    gpu.par = gl.getExtension("KHR_parallel_shader_compile");
+    gl.getExtension("EXT_color_buffer_float");
+    gl.getExtension("EXT_color_buffer_half_float");
+    gl.bindVertexArray(gl.createVertexArray());
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DITHER);
+    // some phones can only draw into four-channel float textures, a few into none at all
+    gpu.float = true;
+    gpu.as = {};
+    const works = (kind) => {
+      const t = target(4, 4, kind);
+      let ok =
+        gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      if (ok) {
+        gl.bindTexture(gl.TEXTURE_2D, t.tex);
+        gl.generateMipmap(gl.TEXTURE_2D);
+      }
+      if (gl.getError() !== gl.NO_ERROR) ok = false;
+      drop(t);
+      return ok;
+    };
+    gpu.float = works("rgba");
+    for (const k of ["r", "rg"]) if (gpu.float && !works(k)) gpu.as[k] = "rgba";
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gpu.pal = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, gpu.pal);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA8,
+      256,
+      64,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      null,
+    );
+    filter(gl.LINEAR);
+    gpu.none = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, gpu.none);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA8,
+      1,
+      1,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      new Uint8Array(4),
+    );
+    filter(gl.NEAREST);
+  }
+
+  function filter(f) {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  function target(w, h, kind) {
+    // a texture that can be drawn into
+    const half = gpu.float && kind !== "byte";
+    kind = gpu.as[kind] || kind;
+    const [inner, fmt] = !half
+      ? [gl.RGBA8, gl.RGBA]
+      : kind === "r"
+        ? [gl.R16F, gl.RED]
+        : kind === "rg"
+          ? [gl.RG16F, gl.RG]
+          : [gl.RGBA16F, gl.RGBA];
+    const t = { w, h, tex: gl.createTexture(), fbo: gl.createFramebuffer() };
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      inner,
+      w,
+      h,
+      0,
+      fmt,
+      half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
+      null,
+    );
+    filter(gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      t.tex,
+      0,
+    );
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return t;
+  }
+  function drop(t) {
+    if (t && gl) {
+      gl.deleteTexture(t.tex);
+      gl.deleteFramebuffer(t.fbo);
     }
-    gpu.rows.set(spec, r = { n, used: 0 });
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, gpu.pal);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, n, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, ramp(spec));
   }
-  r.used = ++gpu.tick;
-  return (r.n + .5) / 64;
-}
 
-/* ── Water simulation ──
+  function into(t, x = 0, y = 0, w = t.w, h = t.h) {
+    // run the current program over a target
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fbo : null);
+    gl.viewport(x, y, w, h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  function use(key) {
+    // compile on first use, without blocking where the browser allows it
+    let p = gpu.progs[key];
+    if (!p) {
+      p = gpu.progs[key] = {
+        h: gl.createProgram(),
+        u: {},
+        ok: false,
+        bad: false,
+      };
+      const add = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        gl.attachShader(p.h, s);
+        return s;
+      };
+      const src = SOURCES[key]
+        ? SOURCES[key]()
+        : HEAD + enc() + EFFECTS[key].glsl + MAIN;
+      p.sh = [
+        add(gl.VERTEX_SHADER, VERTS[key] ? VERTS[key]() : VERT),
+        add(gl.FRAGMENT_SHADER, src),
+      ];
+      gl.linkProgram(p.h);
+    }
+    if (!p.ok) {
+      if (
+        p.bad ||
+        (gpu.par &&
+          !cfg.sync &&
+          !gl.getProgramParameter(p.h, gpu.par.COMPLETION_STATUS_KHR))
+      )
+        return null;
+      if (!gl.getProgramParameter(p.h, gl.LINK_STATUS)) {
+        p.bad = true;
+        console.error(
+          'Phlogiston: the "' +
+            key +
+            '" shader did not compile\n' +
+            (gl.getShaderInfoLog(p.sh[1]) ||
+              gl.getShaderInfoLog(p.sh[0]) ||
+              gl.getProgramInfoLog(p.h)),
+        );
+        return null;
+      }
+      p.ok = true;
+    }
+    if (prog !== p) {
+      gl.useProgram(p.h);
+      prog = p;
+    }
+    return p;
+  }
+  const at = (n) =>
+    n in prog.u ? prog.u[n] : (prog.u[n] = gl.getUniformLocation(prog.h, n));
+  const i1 = (n, a) => gl.uniform1i(at(n), a),
+    f1 = (n, a) => gl.uniform1f(at(n), a),
+    f2 = (n, a, b) => gl.uniform2f(at(n), a, b),
+    f3 = (n, a, b, c) => gl.uniform3f(at(n), a, b, c),
+    f4 = (n, a, b, c, d) => gl.uniform4f(at(n), a, b, c, d);
+  function tex(unit, name, t) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    i1(name, unit);
+  }
+
+  function rowFor(spec) {
+    // each palette gets one row of a small shared texture
+    let r = gpu.rows.get(spec);
+    if (!r) {
+      let n = gpu.rows.size;
+      if (n >= 64) {
+        // full: reuse the row that has rested longest
+        let old, key;
+        for (const [k, v] of gpu.rows)
+          if (!old || v.used < old.used) {
+            old = v;
+            key = k;
+          }
+        gpu.rows.delete(key);
+        n = old.n;
+      }
+      gpu.rows.set(spec, (r = { n, used: 0 }));
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, gpu.pal);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        n,
+        256,
+        1,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        ramp(spec),
+      );
+    }
+    r.used = ++gpu.tick;
+    return (r.n + 0.5) / 64;
+  }
+
+  /* ── Water simulation ──
    Red is the height of the surface, green its motion, blue the foam, alpha how wet the ground still is. */
 
-SOURCES['water-step'] = () => HEAD + enc() + TIDE + `
+  SOURCES["water-step"] = () =>
+    HEAD +
+    enc() +
+    TIDE +
+    `
 uniform sampler2D uPrev; uniform vec2 uTexel; uniform float uDt, uCell; uniform vec4 uMvBox[6], uDrop[8]; uniform vec2 uMvBy[6];
 float block(vec2 q){ return uHasMask > .5 ? step(.45, texture(uMask, q).r) : 0.; }
 void main(){
@@ -1275,7 +1762,10 @@ void main(){
   }
   phloOut = vec4(clamp(h, -4., 4.), clamp(u, -2., 2.), clamp(f, 0., 1.25), max(c.a - uDt*.15, cover));
 }`;
-SOURCES['water-slope'] = () => HEAD + enc() + `
+  SOURCES["water-slope"] = () =>
+    HEAD +
+    enc() +
+    `
 uniform sampler2D uPrev; uniform vec2 uTexel; uniform float uCell;
 float at(vec2 o){ return texture(uPrev, vUv + o*uTexel).r; }
 void main(){
@@ -1283,126 +1773,387 @@ void main(){
   phloOut = vec4(4.6*vec2(r - l, a - b)/(2.*uCell), 2.2*((l + r + a + b)*.5 + d*.25 - 3.*c)/(uCell*uCell), 1.);
 }`;
 
-// The same noise as in the shaders, so the script knows where the waterline is.
-const hash = (x, y) => { let h = Math.imul(x, 0x9E3779B1) ^ (Math.imul(y, 0x85EBCA77) + (x << 7) | 0); h ^= h >>> 15; h = Math.imul(h, 0x2C1B3C6D); h ^= h >>> 12; h = Math.imul(h, 0x297A2D39); return (h ^ h >>> 15) >>> 0; };
-const h21 = (x, y) => (hash(Math.floor(x), Math.floor(y)) >>> 8) / 16777215;
-function noise2(x, y, w) {
-  const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, s = t => t * t * t * (t * (t * 6 - 15) + 10), u = s(f), v = s(g);
-  const dot = (a, b, dx, dy) => { const h = hash(a, b), t = (h & 0xffff) * 9.58738e-5 + w * (.55 + .9 * (h >>> 16) / 65535); return Math.cos(t) * dx + Math.sin(t) * dy; };
-  return 1.45 * lerp(lerp(dot(i, j, f, g), dot(i + 1, j, f - 1, g), u), lerp(dot(i, j + 1, f, g - 1), dot(i + 1, j + 1, f - 1, g - 1), u), v);
-}
-
-class WaterSim {
-  constructor() { this.a = this.b = this.slope = null; this.owed = 0; this.rain = 0; this.drops = []; this.rings = []; this.done = new WeakSet(); this.r = rng(91); this.warm = true; }
-  fit(b) {
-    const cell = clamp(Math.sqrt(b.W * b.H / 62000), 1.8, 6), w = Math.max(8, Math.ceil(b.W / cell)), h = Math.max(8, Math.ceil(b.H / cell));
-    this.cell = b.W / w;
-    if (this.a && this.a.w === w && this.a.h === h) return;
-    const old = this.a; drop(this.b); drop(this.slope);
-    this.a = target(w, h, 'rgba'); this.b = target(w, h, 'rgba'); this.slope = target(w, h, 'rgba');
-    if (old) { use('copy'); tex(0, 'uPrev', old.tex); into(this.a); drop(old); }
-  }
-  plan(b) {                                        // the swell, the current and the tide, from the element's CSS
-    const P = b.P, f = b.from, side = f < 4, dir = side ? b.dir : [.80, .60], base = Math.atan2(dir[1], dir[0]);
-    if (!this.wave) this.wave = new Float32Array(28);
-    WAVES.forEach(([len, off, m], i) => {
-      const k = 6.28319 / (len * P.scale), a = base + off * (side ? .36 : 1);
-      this.wave.set([Math.cos(a) * k, Math.sin(a) * k, 5.2 * Math.sqrt(len * P.scale) * k, m * P.scale], i * 4);
-    });
-    const S = this.span = f === 2 || f === 3 || f === 6 ? b.w : f > 3 ? Math.min(b.w, b.h) / 2 : b.h, side2 = f === 2 || f === 3 || f === 6 ? b.h : b.w, px = clamp(Math.min(S * .24, side2 * .45), 4, 170);
-    const shore = P.fill < .999 || f === 5;
-    this.tide = [P.fill * (f === 5 ? .82 : 1), px / S, 1 / clamp(2.9 + px * .046, 3, 8.8), shore ? 1 : 0];
-    const v = (side ? 30 : 7) * P.heat; this.flow = [dir[0] * v, dir[1] * v];
-  }
-  inputs() { gl.uniform4fv(at('uWave[0]'), this.wave); f4('uTide', ...this.tide); f2('uFlow', ...this.flow); }
-  splash(x, y, r, s) { [1, -.85, .6, -.35].forEach((k, i) => this.drops.push([i * 6, x, y, Math.max(r, this.cell * 1.7), s * k])); this.rings.push({ x, y, s: s * r * r / 60, age: 0 }); if (this.rings.length > 14) this.rings.shift(); }
-  step(b, dt) {
-    if (!use('water-step') || !use('water-slope')) return false;
-    this.fit(b); this.plan(b);
-    if (this.warm) { this.warm = false; dt = b.still ? 2.4 : 1.2; }
-    // rain, and splashes asked for by script
-    this.rain += Math.min(dt, .1) * b.P.sparks * clamp(b.W * b.H / 300000, .25, 3.2) * .75;
-    while (this.rain > 1) { this.rain--; const big = this.r() < .28; this.splash(this.r() * b.W, this.r() * b.H, big ? 13 : 6, big ? 1 : .55); }
-    for (const f of b.vit.flares) if (!this.done.has(f)) { this.done.add(f); this.splash(f.x * b.w + b.bleed[3], (1 - f.y) * b.h + b.bleed[2], f.r * .22, 1.1 * f.power); }
-    this.owed += dt * 60;
-    let n = Math.floor(this.owed); this.owed -= n; n = Math.min(n, dt > .5 ? 150 : 4);
-    const box = new Float32Array(24), by = new Float32Array(12), drops = new Float32Array(32), d = 1 / 60;
-    if (b.mask) b.mask.items.filter(i => i.role === 'solid' || i.role === 'float').slice(0, 6).forEach((it, i) => {
-      const [x, y, w, h] = it.at, m = 16; box.set([x - m, b.H - y - h - m, x + w + m, b.H - y + m], i * 4); by.set([it.dx / (n || 1), -it.dy / (n || 1)], i * 2);
-    });
-    for (let i = 0; i < n; i++) {
-      use('water-step'); b.uniforms(b.t - d * b.P.speed * (n - 1 - i)); this.inputs();
-      drops.fill(0); let j = 0;
-      this.drops = this.drops.filter(q => { if (q[0]-- > 0 || j > 7) return true; drops.set(q.slice(1), j++ * 4); return false; });
-      gl.uniform4fv(at('uDrop[0]'), drops);
-      gl.uniform4fv(at('uMvBox[0]'), box); gl.uniform2fv(at('uMvBy[0]'), by);
-      f2('uTexel', 1 / this.a.w, 1 / this.a.h); f1('uDt', d); f1('uCell', this.cell);
-      tex(4, 'uPrev', this.a.tex); into(this.b); [this.a, this.b] = [this.b, this.a];
-    }
-    use('water-slope'); b.uniforms(b.t); f2('uTexel', 1 / this.a.w, 1 / this.a.h); f1('uCell', this.cell); tex(4, 'uPrev', this.a.tex); into(this.slope);
-    // the sun drifts by itself and follows the pointer
-    const v = b.vit.ptr, t = b.t * .05, home = [b.W * (.38 + .16 * Math.sin(t)), b.H * (.56 + .12 * Math.cos(t * 1.3))], s = this.sun || (this.sun = home.slice());
-    const to = v.power > .08 ? [v.x, v.y] : home, k = 1 - Math.exp(-Math.min(dt, .1) * (v.power > .08 ? 3.2 : .7));
-    s[0] = lerp(s[0], to[0], k); s[1] = lerp(s[1], to[1], k);
-    this.float(b, Math.min(dt, .05));
-    return true;
-  }
-  level(b, x, y, t) {                              // how deep the water is at a point, in px, and how fast the waterline moves there
-    if (!this.tide[3]) return [400, 0];
-    const [lv, reach, rate] = this.tide, S = this.span, bx = (x - b.bleed[3]) / b.w, by = (y - b.bleed[2]) / b.h, f = b.from;
-    const g = f === 0 ? by : f === 1 ? 1 - by : f === 3 ? 1 - bx : f === 5 ? Math.hypot((bx - .5) * b.w, (by - .5) * b.h) / S : f === 4 ? clamp(Math.min(bx * b.w, (1 - bx) * b.w, by * b.h, (1 - by) * b.h) / S, 0, 1) : bx;
-    const px = Math.max(reach * S, 4), high = t => {
-      let L = -9;
-      for (let i = 0; i < 3; i++) {
-        const ph = t * rate + (i === 2 ? .23 : i * .5) + 40, k = Math.floor(ph), u = ph - k, z = clamp((u - .36) / .64, 0, 1), up = u < .36 ? 1 - Math.pow(1 - u / .36, 2.2) : 1 - z * z * (3 - 2 * z);
-        const qx = x / (px * 2.6 + 14) + k * 7.31 + i * 3.17, qy = y / (px * 2.6 + 14) + k * 2.77;
-        L = Math.max(L, lv + reach * ((i === 2 ? -.62 : 0) + up * (.45 + .95 * h21(k, i + 3)) - .55 + .42 * noise2(qx, qy, t * .16) + .13 * noise2(qx * 2.9, qy * 2.9, t * .3)));
-      }
-      return L;
+  // The same noise as in the shaders, so the script knows where the waterline is.
+  const hash = (x, y) => {
+    let h =
+      Math.imul(x, 0x9e3779b1) ^ ((Math.imul(y, 0x85ebca77) + (x << 7)) | 0);
+    h ^= h >>> 15;
+    h = Math.imul(h, 0x2c1b3c6d);
+    h ^= h >>> 12;
+    h = Math.imul(h, 0x297a2d39);
+    return (h ^ (h >>> 15)) >>> 0;
+  };
+  const h21 = (x, y) => (hash(Math.floor(x), Math.floor(y)) >>> 8) / 16777215;
+  function noise2(x, y, w) {
+    const i = Math.floor(x),
+      j = Math.floor(y),
+      f = x - i,
+      g = y - j,
+      s = (t) => t * t * t * (t * (t * 6 - 15) + 10),
+      u = s(f),
+      v = s(g);
+    const dot = (a, b, dx, dy) => {
+      const h = hash(a, b),
+        t = (h & 0xffff) * 9.58738e-5 + w * (0.55 + (0.9 * (h >>> 16)) / 65535);
+      return Math.cos(t) * dx + Math.sin(t) * dy;
     };
-    const L = high(t); return [(L - g) * S, clamp((L - high(t - .05)) * S * 20, -420, 420)];
+    return (
+      1.45 *
+      lerp(
+        lerp(dot(i, j, f, g), dot(i + 1, j, f - 1, g), u),
+        lerp(dot(i, j + 1, f, g - 1), dot(i + 1, j + 1, f - 1, g - 1), u),
+        v,
+      )
+    );
   }
-  float(b, dt) {                                   // children marked .phlo-float ride the waves and strand on the beach
-    if (b.still) return b.moor();
-    const items = b.mask ? b.mask.items.filter(i => i.role === 'float' && i.at) : [];
-    for (const r of this.rings) r.age += dt;
-    this.rings = this.rings.filter(r => r.age < 4);
-    const dir = b.from < 4 ? b.dir : [0, 0], c = 29 * this.cell;
-    for (let i = 0; i < items.length; i++) for (let j = 0; j < i; j++) {      // afloat, they bump into each other
-      const a = items[i], z = items[j]; if (!a.swim || !z.swim) continue;
-      const [ax, ay, aw, ah] = a.at, [zx, zy, zw, zh] = z.at, dx = ax + aw / 2 - zx - zw / 2, dy = ay + ah / 2 - zy - zh / 2;
-      const ox = (aw + zw) / 2 + 5 - Math.abs(dx), oy = (ah + zh) / 2 + 5 - Math.abs(dy); if (ox <= 0 || oy <= 0) continue;
-      const f = Math.min(ox, oy, 30) * 46 * dt, sx = ox < oy ? Math.sign(dx || 1) * f : 0, sy = ox < oy ? 0 : -Math.sign(dy || 1) * f;
-      a.swim.vx += sx; a.swim.vy += sy; z.swim.vx -= sx; z.swim.vy -= sy;
-    }
-    for (const it of items) {
-      const s = it.swim || (it.swim = { x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, up: 0 }), held = it.el.matches(':active, .phlo-held');
-      const px = it.at[0] + it.at[2] / 2, py = b.H - it.at[1] - it.at[3] / 2, [depth, run] = this.level(b, px, py, b.t), wet = this.tide[3] ? clamp((depth - 4) / 24, 0, 1) : 1;
-      let gx = 0, gy = 0, h = 0;
-      for (let i = 0; i < 5; i++) { const [kx, ky, w, m] = this.wave.subarray(i * 4, i * 4 + 4), a = kx * px + ky * py - w * b.t + i * 1.9, q = m * Math.cos(a); gx += q * kx; gy += q * ky; h += m * Math.sin(a); }
-      for (const r of this.rings) {
-        const X = px - r.x, Y = py - r.y, d = Math.hypot(X, Y) || 1, z = (d - c * r.age) / 26, m = r.s * Math.exp(-z * z) * Math.exp(-r.age) / Math.sqrt(1 + d / 60) * .09 * z;
-        gx -= m * X / d; gy -= m * Y / d;
-      }
-      const drift = [this.flow[0] * .5 + dir[0] * run * .8, this.flow[1] * .5 + dir[1] * run * .8], grip = wet * 2.4 + (1 - wet) * 9;
-      s.vx += ((drift[0] * wet - s.vx) * grip - gx * 1500 * wet - s.x * 1.5 * wet) * dt; s.vy += ((drift[1] * wet - s.vy) * grip - gy * 1500 * wet - s.y * 1.5 * wet) * dt;
-      s.vr += ((gx * 60 - gy * 34 + s.vx * .05) * wet - s.r * 5 * wet - s.vr * (wet * 1.7 + (1 - wet) * 9)) * dt * 3;
-      if (held) s.vx = s.vy = 0;
-      s.x = clamp(s.x + s.vx * dt, -160, 160); s.y = clamp(s.y + s.vy * dt, -160, 160); s.r = clamp(s.r + s.vr * dt, -24, 24); s.up = lerp(s.up, wet, 1 - Math.exp(-dt * 5));
-      const st = it.el.style;
-      st.translate = `${s.x.toFixed(2)}px ${(-s.y - s.up * (3 + h * .5)).toFixed(2)}px`; st.rotate = s.r.toFixed(2) + 'deg'; st.scale = (1 + s.up * (.025 + h * .006)).toFixed(4);
-    }
-  }
-  bind(b) { tex(4, 'uState', this.a.tex); tex(5, 'uSlope', this.slope.tex); f2('uSun', ...(this.sun || [0, 0])); f1('uCell', this.cell); this.inputs(); }
-  free() { drop(this.a); drop(this.b); drop(this.slope); this.a = this.b = this.slope = null; }
-}
-SIMS.water = WaterSim;
 
-/* ── Gas simulation ──
+  class WaterSim {
+    constructor() {
+      this.a = this.b = this.slope = null;
+      this.owed = 0;
+      this.rain = 0;
+      this.drops = [];
+      this.rings = [];
+      this.done = new WeakSet();
+      this.r = rng(91);
+      this.warm = true;
+    }
+    fit(b) {
+      const cell = clamp(Math.sqrt((b.W * b.H) / 62000), 1.8, 6),
+        w = Math.max(8, Math.ceil(b.W / cell)),
+        h = Math.max(8, Math.ceil(b.H / cell));
+      this.cell = b.W / w;
+      if (this.a && this.a.w === w && this.a.h === h) return;
+      const old = this.a;
+      drop(this.b);
+      drop(this.slope);
+      this.a = target(w, h, "rgba");
+      this.b = target(w, h, "rgba");
+      this.slope = target(w, h, "rgba");
+      if (old) {
+        use("copy");
+        tex(0, "uPrev", old.tex);
+        into(this.a);
+        drop(old);
+      }
+    }
+    plan(b) {
+      // the swell, the current and the tide, from the element's CSS
+      const P = b.P,
+        f = b.from,
+        side = f < 4,
+        dir = side ? b.dir : [0.8, 0.6],
+        base = Math.atan2(dir[1], dir[0]);
+      if (!this.wave) this.wave = new Float32Array(28);
+      WAVES.forEach(([len, off, m], i) => {
+        const k = 6.28319 / (len * P.scale),
+          a = base + off * (side ? 0.36 : 1);
+        this.wave.set(
+          [
+            Math.cos(a) * k,
+            Math.sin(a) * k,
+            5.2 * Math.sqrt(len * P.scale) * k,
+            m * P.scale,
+          ],
+          i * 4,
+        );
+      });
+      const S = (this.span =
+          f === 2 || f === 3 || f === 6
+            ? b.w
+            : f > 3
+              ? Math.min(b.w, b.h) / 2
+              : b.h),
+        side2 = f === 2 || f === 3 || f === 6 ? b.h : b.w,
+        px = clamp(Math.min(S * 0.24, side2 * 0.45), 4, 170);
+      const shore = P.fill < 0.999 || f === 5;
+      this.tide = [
+        P.fill * (f === 5 ? 0.82 : 1),
+        px / S,
+        1 / clamp(2.9 + px * 0.046, 3, 8.8),
+        shore ? 1 : 0,
+      ];
+      const v = (side ? 30 : 7) * P.heat;
+      this.flow = [dir[0] * v, dir[1] * v];
+    }
+    inputs() {
+      gl.uniform4fv(at("uWave[0]"), this.wave);
+      f4("uTide", ...this.tide);
+      f2("uFlow", ...this.flow);
+    }
+    splash(x, y, r, s) {
+      [1, -0.85, 0.6, -0.35].forEach((k, i) =>
+        this.drops.push([i * 6, x, y, Math.max(r, this.cell * 1.7), s * k]),
+      );
+      this.rings.push({ x, y, s: (s * r * r) / 60, age: 0 });
+      if (this.rings.length > 14) this.rings.shift();
+    }
+    step(b, dt) {
+      if (!use("water-step") || !use("water-slope")) return false;
+      this.fit(b);
+      this.plan(b);
+      if (this.warm) {
+        this.warm = false;
+        dt = b.still ? 2.4 : 1.2;
+      }
+      // rain, and splashes asked for by script
+      this.rain +=
+        Math.min(dt, 0.1) *
+        b.P.sparks *
+        clamp((b.W * b.H) / 300000, 0.25, 3.2) *
+        0.75;
+      while (this.rain > 1) {
+        this.rain--;
+        const big = this.r() < 0.28;
+        this.splash(
+          this.r() * b.W,
+          this.r() * b.H,
+          big ? 13 : 6,
+          big ? 1 : 0.55,
+        );
+      }
+      for (const f of b.vit.flares)
+        if (!this.done.has(f)) {
+          this.done.add(f);
+          this.splash(
+            f.x * b.w + b.bleed[3],
+            (1 - f.y) * b.h + b.bleed[2],
+            f.r * 0.22,
+            1.1 * f.power,
+          );
+        }
+      this.owed += dt * 60;
+      let n = Math.floor(this.owed);
+      this.owed -= n;
+      n = Math.min(n, dt > 0.5 ? 150 : 4);
+      const box = new Float32Array(24),
+        by = new Float32Array(12),
+        drops = new Float32Array(32),
+        d = 1 / 60;
+      if (b.mask)
+        b.mask.items
+          .filter((i) => i.role === "solid" || i.role === "float")
+          .slice(0, 6)
+          .forEach((it, i) => {
+            const [x, y, w, h] = it.at,
+              m = 16;
+            box.set([x - m, b.H - y - h - m, x + w + m, b.H - y + m], i * 4);
+            by.set([it.dx / (n || 1), -it.dy / (n || 1)], i * 2);
+          });
+      for (let i = 0; i < n; i++) {
+        use("water-step");
+        b.uniforms(b.t - d * b.P.speed * (n - 1 - i));
+        this.inputs();
+        drops.fill(0);
+        let j = 0;
+        this.drops = this.drops.filter((q) => {
+          if (q[0]-- > 0 || j > 7) return true;
+          drops.set(q.slice(1), j++ * 4);
+          return false;
+        });
+        gl.uniform4fv(at("uDrop[0]"), drops);
+        gl.uniform4fv(at("uMvBox[0]"), box);
+        gl.uniform2fv(at("uMvBy[0]"), by);
+        f2("uTexel", 1 / this.a.w, 1 / this.a.h);
+        f1("uDt", d);
+        f1("uCell", this.cell);
+        tex(4, "uPrev", this.a.tex);
+        into(this.b);
+        [this.a, this.b] = [this.b, this.a];
+      }
+      use("water-slope");
+      b.uniforms(b.t);
+      f2("uTexel", 1 / this.a.w, 1 / this.a.h);
+      f1("uCell", this.cell);
+      tex(4, "uPrev", this.a.tex);
+      into(this.slope);
+      // the sun drifts by itself and follows the pointer
+      const v = b.vit.ptr,
+        t = b.t * 0.05,
+        home = [
+          b.W * (0.38 + 0.16 * Math.sin(t)),
+          b.H * (0.56 + 0.12 * Math.cos(t * 1.3)),
+        ],
+        s = this.sun || (this.sun = home.slice());
+      const to = v.power > 0.08 ? [v.x, v.y] : home,
+        k = 1 - Math.exp(-Math.min(dt, 0.1) * (v.power > 0.08 ? 3.2 : 0.7));
+      s[0] = lerp(s[0], to[0], k);
+      s[1] = lerp(s[1], to[1], k);
+      this.float(b, Math.min(dt, 0.05));
+      return true;
+    }
+    level(b, x, y, t) {
+      // how deep the water is at a point, in px, and how fast the waterline moves there
+      if (!this.tide[3]) return [400, 0];
+      const [lv, reach, rate] = this.tide,
+        S = this.span,
+        bx = (x - b.bleed[3]) / b.w,
+        by = (y - b.bleed[2]) / b.h,
+        f = b.from;
+      const g =
+        f === 0
+          ? by
+          : f === 1
+            ? 1 - by
+            : f === 3
+              ? 1 - bx
+              : f === 5
+                ? Math.hypot((bx - 0.5) * b.w, (by - 0.5) * b.h) / S
+                : f === 4
+                  ? clamp(
+                      Math.min(
+                        bx * b.w,
+                        (1 - bx) * b.w,
+                        by * b.h,
+                        (1 - by) * b.h,
+                      ) / S,
+                      0,
+                      1,
+                    )
+                  : bx;
+      const px = Math.max(reach * S, 4),
+        high = (t) => {
+          let L = -9;
+          for (let i = 0; i < 3; i++) {
+            const ph = t * rate + (i === 2 ? 0.23 : i * 0.5) + 40,
+              k = Math.floor(ph),
+              u = ph - k,
+              z = clamp((u - 0.36) / 0.64, 0, 1),
+              up =
+                u < 0.36
+                  ? 1 - Math.pow(1 - u / 0.36, 2.2)
+                  : 1 - z * z * (3 - 2 * z);
+            const qx = x / (px * 2.6 + 14) + k * 7.31 + i * 3.17,
+              qy = y / (px * 2.6 + 14) + k * 2.77;
+            L = Math.max(
+              L,
+              lv +
+                reach *
+                  ((i === 2 ? -0.62 : 0) +
+                    up * (0.45 + 0.95 * h21(k, i + 3)) -
+                    0.55 +
+                    0.42 * noise2(qx, qy, t * 0.16) +
+                    0.13 * noise2(qx * 2.9, qy * 2.9, t * 0.3)),
+            );
+          }
+          return L;
+        };
+      const L = high(t);
+      return [(L - g) * S, clamp((L - high(t - 0.05)) * S * 20, -420, 420)];
+    }
+    float(b, dt) {
+      // children marked .phlo-float ride the waves and strand on the beach
+      if (b.still) return b.moor();
+      const items = b.mask
+        ? b.mask.items.filter((i) => i.role === "float" && i.at)
+        : [];
+      for (const r of this.rings) r.age += dt;
+      this.rings = this.rings.filter((r) => r.age < 4);
+      const dir = b.from < 4 ? b.dir : [0, 0],
+        c = 29 * this.cell;
+      for (let i = 0; i < items.length; i++)
+        for (let j = 0; j < i; j++) {
+          // afloat, they bump into each other
+          const a = items[i],
+            z = items[j];
+          if (!a.swim || !z.swim) continue;
+          const [ax, ay, aw, ah] = a.at,
+            [zx, zy, zw, zh] = z.at,
+            dx = ax + aw / 2 - zx - zw / 2,
+            dy = ay + ah / 2 - zy - zh / 2;
+          const ox = (aw + zw) / 2 + 5 - Math.abs(dx),
+            oy = (ah + zh) / 2 + 5 - Math.abs(dy);
+          if (ox <= 0 || oy <= 0) continue;
+          const f = Math.min(ox, oy, 30) * 46 * dt,
+            sx = ox < oy ? Math.sign(dx || 1) * f : 0,
+            sy = ox < oy ? 0 : -Math.sign(dy || 1) * f;
+          a.swim.vx += sx;
+          a.swim.vy += sy;
+          z.swim.vx -= sx;
+          z.swim.vy -= sy;
+        }
+      for (const it of items) {
+        const s =
+            it.swim ||
+            (it.swim = { x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, up: 0 }),
+          held = it.el.matches(":active, .phlo-held");
+        const px = it.at[0] + it.at[2] / 2,
+          py = b.H - it.at[1] - it.at[3] / 2,
+          [depth, run] = this.level(b, px, py, b.t),
+          wet = this.tide[3] ? clamp((depth - 4) / 24, 0, 1) : 1;
+        let gx = 0,
+          gy = 0,
+          h = 0;
+        for (let i = 0; i < 5; i++) {
+          const [kx, ky, w, m] = this.wave.subarray(i * 4, i * 4 + 4),
+            a = kx * px + ky * py - w * b.t + i * 1.9,
+            q = m * Math.cos(a);
+          gx += q * kx;
+          gy += q * ky;
+          h += m * Math.sin(a);
+        }
+        for (const r of this.rings) {
+          const X = px - r.x,
+            Y = py - r.y,
+            d = Math.hypot(X, Y) || 1,
+            z = (d - c * r.age) / 26,
+            m =
+              ((r.s * Math.exp(-z * z) * Math.exp(-r.age)) /
+                Math.sqrt(1 + d / 60)) *
+              0.09 *
+              z;
+          gx -= (m * X) / d;
+          gy -= (m * Y) / d;
+        }
+        const drift = [
+            this.flow[0] * 0.5 + dir[0] * run * 0.8,
+            this.flow[1] * 0.5 + dir[1] * run * 0.8,
+          ],
+          grip = wet * 2.4 + (1 - wet) * 9;
+        s.vx +=
+          ((drift[0] * wet - s.vx) * grip - gx * 1500 * wet - s.x * 1.5 * wet) *
+          dt;
+        s.vy +=
+          ((drift[1] * wet - s.vy) * grip - gy * 1500 * wet - s.y * 1.5 * wet) *
+          dt;
+        s.vr +=
+          ((gx * 60 - gy * 34 + s.vx * 0.05) * wet -
+            s.r * 5 * wet -
+            s.vr * (wet * 1.7 + (1 - wet) * 9)) *
+          dt *
+          3;
+        if (held) s.vx = s.vy = 0;
+        s.x = clamp(s.x + s.vx * dt, -160, 160);
+        s.y = clamp(s.y + s.vy * dt, -160, 160);
+        s.r = clamp(s.r + s.vr * dt, -24, 24);
+        s.up = lerp(s.up, wet, 1 - Math.exp(-dt * 5));
+        const st = it.el.style;
+        st.translate = `${s.x.toFixed(2)}px ${(-s.y - s.up * (3 + h * 0.5)).toFixed(2)}px`;
+        st.rotate = s.r.toFixed(2) + "deg";
+        st.scale = (1 + s.up * (0.025 + h * 0.006)).toFixed(4);
+      }
+    }
+    bind(b) {
+      tex(4, "uState", this.a.tex);
+      tex(5, "uSlope", this.slope.tex);
+      f2("uSun", ...(this.sun || [0, 0]));
+      f1("uCell", this.cell);
+      this.inputs();
+    }
+    free() {
+      drop(this.a);
+      drop(this.b);
+      drop(this.slope);
+      this.a = this.b = this.slope = null;
+    }
+  }
+  SIMS.water = WaterSim;
+
+  /* ── Gas simulation ──
    Air on a coarse grid, gas on a fine one. Red is how much gas there is, green how warm it still is. */
 
-const GASES = {
-  move: `
+  const GASES = {
+    move: `
 uniform sampler2D uVel, uState; uniform vec2 uTexel, uPtrV; uniform float uDt, uHard; uniform vec4 uMvBox[6]; uniform vec2 uMvBy[6];
 float curl(vec2 u){
   vec2 x = vec2(uTexel.x, 0.), y = vec2(0., uTexel.y);
@@ -1430,20 +2181,20 @@ void main(){
     m /= max(uDt, .004); v = mix(v, m, smoothstep(.2, .6, s)*mix(clamp(uDt*(3.5 + length(m)*.2), 0., 1.), 1., uHard)); }
   phloOut = vec4(clamp(v, -1500., 1500.), 0., 1.);
 }`,
-  div: `
+    div: `
 uniform sampler2D uVel; uniform vec2 uTexel; uniform vec4 uShut; uniform float uHf;
 void main(){
   vec4 n = vec4(texture(uVel, vUv - vec2(uTexel.x, 0.)).x, texture(uVel, vUv + vec2(uTexel.x, 0.)).x, texture(uVel, vUv - vec2(0., uTexel.y)).y, texture(uVel, vUv + vec2(0., uTexel.y)).y);
   n = mix(n, 14.*sqrt(uHf)*.45*vec4(1., -1., 1., -1.), step(vec4(vUv, 1. - vUv).xzyw, uTexel.xxyy)*uShut);
   phloOut = vec4(.5*(n.y - n.x + n.w - n.z), 0., 0., 1.);
 }`,
-  flow: `
+    flow: `
 uniform sampler2D uVel, uPrev; uniform float uDt; uniform vec2 uReset;
 void main(){                                       // where each bit of gas came from, so detail can travel with it
   vec2 v = texture(uVel, vUv).xy; vec4 d = texture(uPrev, vUv - uDt*v/uSize) + uDt*v.xyxy;
   phloOut = d*vec4(uReset.xx, uReset.yy);
 }`,
-  step: `
+    step: `
 uniform sampler2D uVel, uPrev; uniform vec2 uTexel; uniform float uDt, uFirst, uLife, uWipe;
 vec4 cubic(vec2 uv){                               // sharp enough to keep thin threads thin
   vec2 x = uv/uTexel, c = floor(x - .5) + .5, f = x - c;
@@ -1477,13 +2228,13 @@ void main(){
   for (int i = 0; i < 4; i++) if (uPuff[i].w > .001){ d = (p - uPuff[i].xy)/max(uPuff[i].z*.55, 1.); float k = uPuff[i].w*exp(-dot(d, d)*(1.4 + .8*noise(p/17., t*3.))); c.r += uDt*k*7.; c.g = max(c.g, k*.7); }
   phloOut = vec4(clamp(c.r, 0., 3.), clamp(c.g, 0., 1.2), 0., 1.);
 }`,
-  gather: `
+    gather: `
 uniform sampler2D uPrev; uniform vec2 uTexel;
 void main(){                                       // what stands in the way of light: gas in red, solid things in green
   vec2 o = uTexel*.27; float r = 0.; for (int i = 0; i < 4; i++) r += texture(uPrev, vUv + o*vec2(i % 2 == 0 ? -1. : 1., i < 2 ? -1. : 1.)).r;
   phloOut = vec4(r*.25, uHasMask > .5 ? texture(uSoft, vUv).b : 0., 0., 1.);
 }`,
-  march: `
+    march: `
 uniform sampler2D uPrev, uVel; uniform vec2 uStep;
 void main(){                                       // the way from here to the lamp, in two strides: 8 short steps, then 8 long ones
   vec2 p = vUv*uSize, d = uLamp.xy - p; float far = length(d); d /= max(far, 1.); vec2 s = vec2(0.);
@@ -1495,8 +2246,8 @@ void main(){                                       // the way from here to the l
   if (uStep.y > 0.){ float a = s.x + s.y, soft_ = .62*exp(-s.x*1.5) + .38*exp(-s.x*.38); vec4 h = texture(uVel, vUv); phloOut = vec4(soft_*exp(-s.y), exp(-h.r*.9), 0., 1.); }
   else phloOut = vec4(s, 0., 1.);
 }`,
-};
-const VENT = `
+  };
+  const VENT = `
 vec2 vent(vec2 p, float t){                        // where smoke comes out: separate plumes, each with its own mood
   float L = uGas.w, d, x = uFrom == 2 || uFrom == 3 ? p.y : p.x, b = 9. + L*.13; vec2 q = p - uBox.xy;
   if (uFrom == 7) d = 1e3; else if (uFrom == 4) d = abs(edge(p) + 2.); else if (uFrom == 5) d = max(length(q - uBox.zw*.5) - .10*min(uBox.z, uBox.w), 0.);
@@ -1509,14 +2260,24 @@ vec2 vent(vec2 p, float t){                        // where smoke comes out: sep
   float f = uHasMask > .5 ? mask(p).r*smoothstep(-.15, .75, .22 + .55*noise(p/(L*1.1) + 3., t*.4) + .45*m) : 0.;      // and the children that smoke
   return clamp(vec2(e, f), 0., 1.);
 }`;
-for (const k in GASES) SOURCES['gas-' + k] = () => HEAD + enc() + 'uniform vec2 uDir; uniform vec4 uPuff[4];\n' + GAS + VENT + GASES[k];
+  for (const k in GASES)
+    SOURCES["gas-" + k] = () =>
+      HEAD +
+      enc() +
+      "uniform vec2 uDir; uniform vec4 uPuff[4];\n" +
+      GAS +
+      VENT +
+      GASES[k];
 
-// The particles: each one is a texel that holds its place in 16-bit steps. They ride the same air as the gas.
-const MOTE = `
+  // The particles: each one is a texel that holds its place in 16-bit steps. They ride the same air as the gas.
+  const MOTE = `
 vec2 open(vec4 c){ c = floor(c*255. + .5); return vec2(c.x*256. + c.y, c.z*256. + c.w)/65535.; }
 vec4 life(ivec2 c, float t){ vec2 a = h22(vec2(c)), b = h22(vec2(c) + 500.); float n = t/(5. + 9.*a.x) + a.y; return vec4(fract(n), floor(n), b); }
 `;
-SOURCES['gas-motes'] = () => HEAD + MOTE + `
+  SOURCES["gas-motes"] = () =>
+    HEAD +
+    MOTE +
+    `
 uniform sampler2D uPrev, uVel, uState; uniform float uDt, uFirst;
 void main(){
   ivec2 c = ivec2(gl_FragCoord.xy); vec4 m = life(c, uT); vec2 q = open(texelFetch(uPrev, c, 0));
@@ -1527,7 +2288,8 @@ void main(){
   vec2 u = floor(clamp(q, 0., 1.)*65535. + h22(gl_FragCoord.xy + fract(uT)*999.)), h = floor(min(u, 65535.)/256.);
   phloOut = vec4(h.x, min(u.x, 65535.) - h.x*256., h.y, min(u.y, 65535.) - h.y*256.)/255.;
 }`;
-const VERTS = { 'gas-dots': () => `#version 300 es
+  const VERTS = {
+    "gas-dots": () => `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 uniform vec2 uSize; uniform vec4 uLamp, uBox; uniform float uPx, uT, uSparks, uHasMask, uCalm; uniform int uCols; uniform sampler2D uPrev, uState, uLight, uSoft; out vec2 vA;
 ${NOISE}${MOTE}
@@ -1540,116 +2302,436 @@ void main(){
   float s = mix(1.2, 4.6, near); a *= 1.15*min(s/uPx, 1.)*min(s/uPx, 1.);                    // a speck smaller than a pixel is a fainter one
   vA = vec2(a*mix(1., .34, near), near); gl_PointSize = max(s/uPx, 1.);
   gl_Position = a < .02 ? vec4(2., 2., 0., 1.) : vec4(q*2. - 1., 0., 1.);
-}` };
-SOURCES['gas-dots'] = () => `#version 300 es
+}`,
+  };
+  SOURCES["gas-dots"] = () => `#version 300 es
 precision highp float; in vec2 vA; out vec4 o; uniform vec3 uTint;
 void main(){ vec2 d = gl_PointCoord*2. - 1.; float r = dot(d, d), a = vA.x*mix(exp(-r*2.2), smoothstep(1., .55, r), vA.y); o = vec4(uTint*a, a); }`;
 
-class GasSim {
-  constructor() { this.t = {}; this.warm = true; this.air = [0, 0]; }
-  fit(b) {
-    if (quality < .62) this.coarse = true; else if (quality > .85) this.coarse = false;       // on a slow device the simulation gets lighter too
-    const A = b.W * b.H, k = this.coarse ? 1.5 : 1, c1 = clamp(Math.sqrt(A / 16000), 3.5, 14) * (k + 1) / 2, c2 = clamp(Math.sqrt(A / 190000), 1.4, 5) * k, c3 = clamp(c2 * 2.4, 3, 11), T = this.t, up = (n, c) => Math.max(8, Math.ceil(n / c));
-    const w = up(b.W, c1), h = up(b.H, c1), gw = up(b.W, c2), gh = up(b.H, c2);
-    if (T.vel && T.vel.w === w && T.vel.h === h && T.gas.w === gw && T.gas.h === gh) return;
-    const old = { gas: T.gas, vel: T.vel, flow: T.flow }; T.gas = T.vel = T.flow = null; this.free();
-    for (const [n, k] of [['vel', 'rg'], ['vel2', 'rg'], ['prs', 'r'], ['prs2', 'r'], ['div', 'r'], ['flow', 'rgba'], ['flow2', 'rgba']]) T[n] = target(w, h, k);
-    for (const n of ['gas', 'gas2']) T[n] = target(gw, gh, 'rg');
-    for (const n of ['in', 'half', 'light']) T[n] = target(up(b.W, c3), up(b.H, c3), 'rg');
-    this.rounds = clamp(Math.round(Math.max(w, h) / 9), 9, 17); this.cols = 96; T.dots = target(96, 96, 'byte'); T.dots2 = target(96, 96, 'byte'); this.fresh = true;
-    if (old.gas) for (const n in old) { use('copy'); tex(0, 'uPrev', old[n].tex); into(T[n]); drop(old[n]); } else this.first = true;
-  }
-  plan(b) {
-    const P = b.P, fog = this.fog = b.def.gas === 2, f = b.from, side = f === 2 || f === 3, len = side ? b.W : b.H, h = Math.sqrt(P.heat);
-    this.U = (fog ? 1.75 : 4.4) * Math.sqrt(fog ? len : Math.min(len, (side ? b.H : b.W) * 2.4)) * (fog ? .45 + .55 * h : .7 + .3 * h);
-    this.L = clamp(f === 7 ? Math.min(b.h * .55, 90) : Math.min((side ? b.h : b.w) * (fog ? .36 : .24), (side ? b.w : b.h) * .5), fog ? 28 : 16, 190) * P.scale;
-    this.level = P.fill * (f < 4 && b.bleed[[0, 2, 1, 3][f]] > 0 ? 1.45 : 1);        // fog that spills over the far edge has to reach it first
-    const puffs = this.puffs = new Float32Array(16);
-    b.vit.flares.slice(-4).forEach((q, i) => puffs.set([q.x * b.w + b.bleed[3], (1 - q.y) * b.h + b.bleed[2], q.r, Math.sin(Math.PI * Math.pow(q.age / q.life, .45)) * q.power], i * 4));
-    const g = Math.sin(b.t * .043) * .5 + Math.sin(b.t * .017 + 2) * .5, drift = this.U * (fog ? .55 : .16);
-    this.wind = side ? [b.dir[0] * drift, 0] : [drift * (fog ? .85 + .3 * g : g), fog ? 0 : b.dir[1] * this.U * .35];
-    this.life = len / this.U * (fog ? .8 : .95);
-  }
-  inputs(b) { const l = this.lamp; f1('uWipe', b.layer === 'front' ? 15 : 0); f4('uGas', this.fog ? 1 : 0, this.level, this.U, this.L); const u = at('uPuff[0]'); if (u) gl.uniform4fv(u, this.puffs); f2('uWind', ...this.wind); f4('uLamp', l[0], l[1], l[2], l[3]); f2('uPhase', this.phase, this.phase + .5); f2('uDir', b.dir[0], b.dir[1]); }
-  pass(b, key, t, out, inputs, more) {
-    use(key); b.uniforms(t); this.inputs(b); f2('uTexel', 1 / out.w, 1 / out.h); f1('uDt', this.dt);
-    let u = 4; for (const n in inputs) { tex(u++, n, inputs[n].tex); plain(); }
-    if (more) more(); into(out);
-  }
-  step(b, dt) {
-    for (const k of [...Object.keys(GASES).map(k => 'gas-' + k), 'inf-press', 'inf-project', 'gas-motes', 'gas-dots']) if (!use(k)) return false;
-    this.fit(b); this.plan(b);
-    const T = this.t, swap = (a, b) => { [T[a], T[b]] = [T[b], T[a]]; };
-    // nothing smokes, nobody blows: draw the empty air once, then rest
-    if (b.P.heat > .01 || b.vit.flares.length || b.vit.ptr.power > 0 || b.still) this.rest = 0; else if ((this.rest = (this.rest || 0) + dt) > this.life * 2.6 + 1) { if (this.slept) return false; this.slept = true; for (const n of ['gas', 'gas2']) { gl.bindFramebuffer(gl.FRAMEBUFFER, T[n].fbo); gl.clear(gl.COLOR_BUFFER_BIT); } return true; }
-    this.slept = false;
-    if (this.warm) { this.warm = false; dt = b.still ? (this.fog ? 3 : this.life * 1.4) : this.fog ? .6 : this.life * .8; }
-    // steps of 12 to 35 ms, whatever the screen's refresh rate, so the gas looks the same everywhere
-    this.owed = (this.owed || 0) + dt; const due = this.owed >= .0115 ? this.owed : 0; if (due) this.owed = 0;
-    const n = clamp(Math.ceil(due / .035), 0, due > .5 ? 150 : 3), d = this.dt = n ? Math.min(due / n, .035) : 0;
-    // the lamp drifts by itself and follows the pointer, and the pointer drags the air along
-    const v = b.vit.ptr, held = b.mask && b.mask.items.some(i => i.el.matches('.phlo-held, :active')), on = v.power > .08, z = b.t * .13, deep = b.from === 0 ? b.P.fill * .7 : b.from === 1 ? 1 - b.P.fill * .7 : .5, home = this.fog ? [b.W * (.5 + .34 * Math.sin(z)), b.H * (deep + .13 * Math.sin(z * .71 + 1))] : [b.W * (.30 + .18 * Math.sin(z)), b.H * (.92 + .08 * Math.cos(z * 1.3))];
-    const l = this.lamp || (this.lamp = [...home, 0, 1]), to = held ? [l[0], l[1]] : on ? [v.x, v.y] : home, k = 1 - Math.exp(-Math.min(dt, .1) * (on ? 5 : .8));
-    l[0] = lerp(l[0], to[0], k); l[1] = lerp(l[1], to[1], k); l[2] = clamp(Math.hypot(b.W, b.H) * .36, 60, 620);
-    const go = on && this.was && dt ? [(v.x - this.was[0]) / dt, (v.y - this.was[1]) / dt].map(x => clamp(x, -900, 900)) : [0, 0], q = 1 - Math.exp(-Math.min(dt, .1) * 14);
-    this.air = this.air.map((a, i) => lerp(a, go[i], q)); this.was = on ? [v.x, v.y] : null;
-    const box = new Float32Array(24), by = new Float32Array(12), hard = b.layer === 'both' ? 0 : 1;
-    if (b.mask) b.mask.items.filter(i => i.role === 'solid' || i.role === 'etch' || i.role === 'float').slice(0, 6).forEach((it, i) => {
-      const [x, y, w, h] = it.at, m = 3; box.set([x - m, b.H - y - h - m, x + w + m, b.H - y + m], i * 4); by.set([it.dx / (n || 1), -it.dy / (n || 1)], i * 2);
-    });
-    const air = this.fog ? 0 : (this.U * .4 / 6.3) ** 2, shut = b.from === 0 || !this.fog && b.from > 3 ? [0, 0, 1, 0] : b.from === 1 ? [0, 0, 0, 1] : b.from === 2 ? [1, 0, 0, 0] : b.from === 3 ? [0, 1, 0, 0] : [0, 0, 0, 0], SPAN = this.fog ? 4.2 : 2.6;
-    if (!this.fog && b.from !== 7) { const r = b.bleed; if (b.from < 2 || b.from > 3) { if (!r[3]) shut[0] = 1; if (!r[1]) shut[1] = 1; } else { if (!r[2]) shut[2] = 1; if (!r[0]) shut[3] = 1; } }      // without room beside it, smoke stays between the walls
-    for (let i = 0; i < n; i++) {
-      const t = b.t - d * (n - 1 - i), was = this.phase || 0; this.phase = (was + d / SPAN) % 1000;
-      this.pass(b, 'gas-move', t, T.vel2, { uVel: T.vel, uState: T.gas }, () => { f2('uPtrV', ...this.air); f1('uHard', hard); gl.uniform4fv(at('uMvBox[0]'), box); gl.uniform2fv(at('uMvBy[0]'), by); }); swap('vel', 'vel2');
-      this.pass(b, 'gas-div', t, T.div, { uVel: T.vel }, () => { f4('uShut', ...shut); f1('uHf', air); });
-      use('inf-press'); b.uniforms(t); f2('uTexel', 1 / T.prs.w, 1 / T.prs.h); f4('uShut', ...shut); f1('uHard', hard);
-      for (let j = 0; j < this.rounds; j++) { tex(4, 'uPrs', T.prs.tex); tex(5, 'uDiv', T.div.tex); into(T.prs2); swap('prs', 'prs2'); }
-      this.pass(b, 'inf-project', t, T.vel2, { uPrs: T.prs, uVel: T.vel }, () => { f4('uShut', ...shut); f1('uHard', hard); f1('uHf', air); }); swap('vel', 'vel2');
-      this.pass(b, 'gas-flow', t, T.flow2, { uVel: T.vel, uPrev: T.flow }, () => f2('uReset', Math.floor(this.phase) === Math.floor(was) ? 1 : 0, Math.floor(this.phase + .5) === Math.floor(was + .5) ? 1 : 0)); swap('flow', 'flow2');
-      this.pass(b, 'gas-step', t, T.gas2, { uVel: T.vel, uPrev: T.gas }, () => { f1('uFirst', this.first ? 1 : 0); f1('uLife', this.life); }); swap('gas', 'gas2'); this.first = false;
+  class GasSim {
+    constructor() {
+      this.t = {};
+      this.warm = true;
+      this.air = [0, 0];
     }
-    if (n || !dt) {
-      const stride = clamp(Math.hypot(b.W, b.H) * .75, 60, 860) / 64;
-      this.pass(b, 'gas-gather', b.t, T.in, { uPrev: T.gas });
-      this.pass(b, 'gas-march', b.t, T.half, { uPrev: T.in }, () => f2('uStep', stride, 0));
-      this.pass(b, 'gas-march', b.t, T.light, { uPrev: T.half, uVel: T.in }, () => f2('uStep', stride * 8, 1));
+    fit(b) {
+      if (quality < 0.62) this.coarse = true;
+      else if (quality > 0.85) this.coarse = false; // on a slow device the simulation gets lighter too
+      const A = b.W * b.H,
+        k = this.coarse ? 1.5 : 1,
+        c1 = (clamp(Math.sqrt(A / 16000), 3.5, 14) * (k + 1)) / 2,
+        c2 = clamp(Math.sqrt(A / 190000), 1.4, 5) * k,
+        c3 = clamp(c2 * 2.4, 3, 11),
+        T = this.t,
+        up = (n, c) => Math.max(8, Math.ceil(n / c));
+      const w = up(b.W, c1),
+        h = up(b.H, c1),
+        gw = up(b.W, c2),
+        gh = up(b.H, c2);
+      if (
+        T.vel &&
+        T.vel.w === w &&
+        T.vel.h === h &&
+        T.gas.w === gw &&
+        T.gas.h === gh
+      )
+        return;
+      const old = { gas: T.gas, vel: T.vel, flow: T.flow };
+      T.gas = T.vel = T.flow = null;
+      this.free();
+      for (const [n, k] of [
+        ["vel", "rg"],
+        ["vel2", "rg"],
+        ["prs", "r"],
+        ["prs2", "r"],
+        ["div", "r"],
+        ["flow", "rgba"],
+        ["flow2", "rgba"],
+      ])
+        T[n] = target(w, h, k);
+      for (const n of ["gas", "gas2"]) T[n] = target(gw, gh, "rg");
+      for (const n of ["in", "half", "light"])
+        T[n] = target(up(b.W, c3), up(b.H, c3), "rg");
+      this.rounds = clamp(Math.round(Math.max(w, h) / 9), 9, 17);
+      this.cols = 96;
+      T.dots = target(96, 96, "byte");
+      T.dots2 = target(96, 96, "byte");
+      this.fresh = true;
+      if (old.gas)
+        for (const n in old) {
+          use("copy");
+          tex(0, "uPrev", old[n].tex);
+          into(T[n]);
+          drop(old[n]);
+        }
+      else this.first = true;
     }
-    this.motes = clamp(Math.round(b.W * b.H / 130 * b.P.sparks), 0, 9216);
-    if (this.motes) { this.dt = Math.min(dt, .1); this.pass(b, 'gas-motes', b.t, T.dots2, { uPrev: T.dots, uVel: T.vel, uState: T.gas }, () => f1('uFirst', this.fresh ? 1 : 0)); swap('dots', 'dots2'); this.fresh = false; }
-    return true;
+    plan(b) {
+      const P = b.P,
+        fog = (this.fog = b.def.gas === 2),
+        f = b.from,
+        side = f === 2 || f === 3,
+        len = side ? b.W : b.H,
+        h = Math.sqrt(P.heat);
+      this.U =
+        (fog ? 1.75 : 4.4) *
+        Math.sqrt(fog ? len : Math.min(len, (side ? b.H : b.W) * 2.4)) *
+        (fog ? 0.45 + 0.55 * h : 0.7 + 0.3 * h);
+      this.L =
+        clamp(
+          f === 7
+            ? Math.min(b.h * 0.55, 90)
+            : Math.min(
+                (side ? b.h : b.w) * (fog ? 0.36 : 0.24),
+                (side ? b.w : b.h) * 0.5,
+              ),
+          fog ? 28 : 16,
+          190,
+        ) * P.scale;
+      this.level = P.fill * (f < 4 && b.bleed[[0, 2, 1, 3][f]] > 0 ? 1.45 : 1); // fog that spills over the far edge has to reach it first
+      const puffs = (this.puffs = new Float32Array(16));
+      b.vit.flares
+        .slice(-4)
+        .forEach((q, i) =>
+          puffs.set(
+            [
+              q.x * b.w + b.bleed[3],
+              (1 - q.y) * b.h + b.bleed[2],
+              q.r,
+              Math.sin(Math.PI * Math.pow(q.age / q.life, 0.45)) * q.power,
+            ],
+            i * 4,
+          ),
+        );
+      const g = Math.sin(b.t * 0.043) * 0.5 + Math.sin(b.t * 0.017 + 2) * 0.5,
+        drift = this.U * (fog ? 0.55 : 0.16);
+      this.wind = side
+        ? [b.dir[0] * drift, 0]
+        : [
+            drift * (fog ? 0.85 + 0.3 * g : g),
+            fog ? 0 : b.dir[1] * this.U * 0.35,
+          ];
+      this.life = (len / this.U) * (fog ? 0.8 : 0.95);
+    }
+    inputs(b) {
+      const l = this.lamp;
+      f1("uWipe", b.layer === "front" ? 15 : 0);
+      f4("uGas", this.fog ? 1 : 0, this.level, this.U, this.L);
+      const u = at("uPuff[0]");
+      if (u) gl.uniform4fv(u, this.puffs);
+      f2("uWind", ...this.wind);
+      f4("uLamp", l[0], l[1], l[2], l[3]);
+      f2("uPhase", this.phase, this.phase + 0.5);
+      f2("uDir", b.dir[0], b.dir[1]);
+    }
+    pass(b, key, t, out, inputs, more) {
+      use(key);
+      b.uniforms(t);
+      this.inputs(b);
+      f2("uTexel", 1 / out.w, 1 / out.h);
+      f1("uDt", this.dt);
+      let u = 4;
+      for (const n in inputs) {
+        tex(u++, n, inputs[n].tex);
+        plain();
+      }
+      if (more) more();
+      into(out);
+    }
+    step(b, dt) {
+      for (const k of [
+        ...Object.keys(GASES).map((k) => "gas-" + k),
+        "inf-press",
+        "inf-project",
+        "gas-motes",
+        "gas-dots",
+      ])
+        if (!use(k)) return false;
+      this.fit(b);
+      this.plan(b);
+      const T = this.t,
+        swap = (a, b) => {
+          [T[a], T[b]] = [T[b], T[a]];
+        };
+      // nothing smokes, nobody blows: draw the empty air once, then rest
+      if (
+        b.P.heat > 0.01 ||
+        b.vit.flares.length ||
+        b.vit.ptr.power > 0 ||
+        b.still
+      )
+        this.rest = 0;
+      else if ((this.rest = (this.rest || 0) + dt) > this.life * 2.6 + 1) {
+        if (this.slept) return false;
+        this.slept = true;
+        for (const n of ["gas", "gas2"]) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, T[n].fbo);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+        }
+        return true;
+      }
+      this.slept = false;
+      if (this.warm) {
+        this.warm = false;
+        dt = b.still
+          ? this.fog
+            ? 3
+            : this.life * 1.4
+          : this.fog
+            ? 0.6
+            : this.life * 0.8;
+      }
+      // steps of 12 to 35 ms, whatever the screen's refresh rate, so the gas looks the same everywhere
+      this.owed = (this.owed || 0) + dt;
+      const due = this.owed >= 0.0115 ? this.owed : 0;
+      if (due) this.owed = 0;
+      const n = clamp(Math.ceil(due / 0.035), 0, due > 0.5 ? 150 : 3),
+        d = (this.dt = n ? Math.min(due / n, 0.035) : 0);
+      // the lamp drifts by itself and follows the pointer, and the pointer drags the air along
+      const v = b.vit.ptr,
+        held =
+          b.mask &&
+          b.mask.items.some((i) => i.el.matches(".phlo-held, :active")),
+        on = v.power > 0.08,
+        z = b.t * 0.13,
+        deep =
+          b.from === 0
+            ? b.P.fill * 0.7
+            : b.from === 1
+              ? 1 - b.P.fill * 0.7
+              : 0.5,
+        home = this.fog
+          ? [
+              b.W * (0.5 + 0.34 * Math.sin(z)),
+              b.H * (deep + 0.13 * Math.sin(z * 0.71 + 1)),
+            ]
+          : [
+              b.W * (0.3 + 0.18 * Math.sin(z)),
+              b.H * (0.92 + 0.08 * Math.cos(z * 1.3)),
+            ];
+      const l = this.lamp || (this.lamp = [...home, 0, 1]),
+        to = held ? [l[0], l[1]] : on ? [v.x, v.y] : home,
+        k = 1 - Math.exp(-Math.min(dt, 0.1) * (on ? 5 : 0.8));
+      l[0] = lerp(l[0], to[0], k);
+      l[1] = lerp(l[1], to[1], k);
+      l[2] = clamp(Math.hypot(b.W, b.H) * 0.36, 60, 620);
+      const go =
+          on && this.was && dt
+            ? [(v.x - this.was[0]) / dt, (v.y - this.was[1]) / dt].map((x) =>
+                clamp(x, -900, 900),
+              )
+            : [0, 0],
+        q = 1 - Math.exp(-Math.min(dt, 0.1) * 14);
+      this.air = this.air.map((a, i) => lerp(a, go[i], q));
+      this.was = on ? [v.x, v.y] : null;
+      const box = new Float32Array(24),
+        by = new Float32Array(12),
+        hard = b.layer === "both" ? 0 : 1;
+      if (b.mask)
+        b.mask.items
+          .filter(
+            (i) =>
+              i.role === "solid" || i.role === "etch" || i.role === "float",
+          )
+          .slice(0, 6)
+          .forEach((it, i) => {
+            const [x, y, w, h] = it.at,
+              m = 3;
+            box.set([x - m, b.H - y - h - m, x + w + m, b.H - y + m], i * 4);
+            by.set([it.dx / (n || 1), -it.dy / (n || 1)], i * 2);
+          });
+      const air = this.fog ? 0 : ((this.U * 0.4) / 6.3) ** 2,
+        shut =
+          b.from === 0 || (!this.fog && b.from > 3)
+            ? [0, 0, 1, 0]
+            : b.from === 1
+              ? [0, 0, 0, 1]
+              : b.from === 2
+                ? [1, 0, 0, 0]
+                : b.from === 3
+                  ? [0, 1, 0, 0]
+                  : [0, 0, 0, 0],
+        SPAN = this.fog ? 4.2 : 2.6;
+      if (!this.fog && b.from !== 7) {
+        const r = b.bleed;
+        if (b.from < 2 || b.from > 3) {
+          if (!r[3]) shut[0] = 1;
+          if (!r[1]) shut[1] = 1;
+        } else {
+          if (!r[2]) shut[2] = 1;
+          if (!r[0]) shut[3] = 1;
+        }
+      } // without room beside it, smoke stays between the walls
+      for (let i = 0; i < n; i++) {
+        const t = b.t - d * (n - 1 - i),
+          was = this.phase || 0;
+        this.phase = (was + d / SPAN) % 1000;
+        this.pass(
+          b,
+          "gas-move",
+          t,
+          T.vel2,
+          { uVel: T.vel, uState: T.gas },
+          () => {
+            f2("uPtrV", ...this.air);
+            f1("uHard", hard);
+            gl.uniform4fv(at("uMvBox[0]"), box);
+            gl.uniform2fv(at("uMvBy[0]"), by);
+          },
+        );
+        swap("vel", "vel2");
+        this.pass(b, "gas-div", t, T.div, { uVel: T.vel }, () => {
+          f4("uShut", ...shut);
+          f1("uHf", air);
+        });
+        use("inf-press");
+        b.uniforms(t);
+        f2("uTexel", 1 / T.prs.w, 1 / T.prs.h);
+        f4("uShut", ...shut);
+        f1("uHard", hard);
+        for (let j = 0; j < this.rounds; j++) {
+          tex(4, "uPrs", T.prs.tex);
+          tex(5, "uDiv", T.div.tex);
+          into(T.prs2);
+          swap("prs", "prs2");
+        }
+        this.pass(
+          b,
+          "inf-project",
+          t,
+          T.vel2,
+          { uPrs: T.prs, uVel: T.vel },
+          () => {
+            f4("uShut", ...shut);
+            f1("uHard", hard);
+            f1("uHf", air);
+          },
+        );
+        swap("vel", "vel2");
+        this.pass(
+          b,
+          "gas-flow",
+          t,
+          T.flow2,
+          { uVel: T.vel, uPrev: T.flow },
+          () =>
+            f2(
+              "uReset",
+              Math.floor(this.phase) === Math.floor(was) ? 1 : 0,
+              Math.floor(this.phase + 0.5) === Math.floor(was + 0.5) ? 1 : 0,
+            ),
+        );
+        swap("flow", "flow2");
+        this.pass(
+          b,
+          "gas-step",
+          t,
+          T.gas2,
+          { uVel: T.vel, uPrev: T.gas },
+          () => {
+            f1("uFirst", this.first ? 1 : 0);
+            f1("uLife", this.life);
+          },
+        );
+        swap("gas", "gas2");
+        this.first = false;
+      }
+      if (n || !dt) {
+        const stride = clamp(Math.hypot(b.W, b.H) * 0.75, 60, 860) / 64;
+        this.pass(b, "gas-gather", b.t, T.in, { uPrev: T.gas });
+        this.pass(b, "gas-march", b.t, T.half, { uPrev: T.in }, () =>
+          f2("uStep", stride, 0),
+        );
+        this.pass(
+          b,
+          "gas-march",
+          b.t,
+          T.light,
+          { uPrev: T.half, uVel: T.in },
+          () => f2("uStep", stride * 8, 1),
+        );
+      }
+      this.motes = clamp(Math.round(((b.W * b.H) / 130) * b.P.sparks), 0, 9216);
+      if (this.motes) {
+        this.dt = Math.min(dt, 0.1);
+        this.pass(
+          b,
+          "gas-motes",
+          b.t,
+          T.dots2,
+          { uPrev: T.dots, uVel: T.vel, uState: T.gas },
+          () => f1("uFirst", this.fresh ? 1 : 0),
+        );
+        swap("dots", "dots2");
+        this.fresh = false;
+      }
+      return true;
+    }
+    bind(b) {
+      const T = this.t;
+      this.inputs(b);
+      tex(4, "uState", T.gas.tex);
+      tex(5, "uFlow", T.flow.tex);
+      tex(6, "uLight", T.light.tex);
+    }
+    over(b, x, y, layer) {
+      // the particles go on top of the finished picture
+      if (!this.motes || layer === 1 || !use("gas-dots")) return;
+      const T = this.t,
+        l = this.lamp,
+        r = ramp(b.palText),
+        i = 243 * 4;
+      f2("uSize", b.W, b.H);
+      f4("uLamp", l[0], l[1], l[2], l[3]);
+      f4("uBox", b.bleed[3], b.bleed[2], b.w, b.h);
+      f1("uPx", b.W / b.pw);
+      f1("uT", b.t);
+      f1("uCalm", b.P.calm);
+      i1("uCols", this.cols);
+      f3("uTint", r[i] / 255, r[i + 1] / 255, r[i + 2] / 255);
+      tex(4, "uPrev", T.dots.tex);
+      tex(5, "uState", T.gas.tex);
+      tex(6, "uLight", T.light.tex);
+      const m = b.mask && b.mask.soft;
+      tex(2, "uSoft", m ? b.mask.soft.tex : gpu.none);
+      f1("uHasMask", m ? 1 : 0);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(x, y, b.pw, b.ph);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(x, y, b.pw, b.ph);
+      gl.drawArrays(gl.POINTS, 0, this.motes);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+    }
+    free() {
+      for (const k in this.t) {
+        drop(this.t[k]);
+        delete this.t[k];
+      }
+    }
   }
-  bind(b) { const T = this.t; this.inputs(b); tex(4, 'uState', T.gas.tex); tex(5, 'uFlow', T.flow.tex); tex(6, 'uLight', T.light.tex); }
-  over(b, x, y, layer) {                            // the particles go on top of the finished picture
-    if (!this.motes || layer === 1 || !use('gas-dots')) return;
-    const T = this.t, l = this.lamp, r = ramp(b.palText), i = 243 * 4;
-    f2('uSize', b.W, b.H); f4('uLamp', l[0], l[1], l[2], l[3]); f4('uBox', b.bleed[3], b.bleed[2], b.w, b.h); f1('uPx', b.W / b.pw); f1('uT', b.t); f1('uCalm', b.P.calm); i1('uCols', this.cols);
-    f3('uTint', r[i] / 255, r[i + 1] / 255, r[i + 2] / 255);
-    tex(4, 'uPrev', T.dots.tex); tex(5, 'uState', T.gas.tex); tex(6, 'uLight', T.light.tex);
-    const m = b.mask && b.mask.soft; tex(2, 'uSoft', m ? b.mask.soft.tex : gpu.none); f1('uHasMask', m ? 1 : 0);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, b.pw, b.ph);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(x, y, b.pw, b.ph); gl.drawArrays(gl.POINTS, 0, this.motes);
-    gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);
-  }
-  free() { for (const k in this.t) { drop(this.t[k]); delete this.t[k]; } }
-}
-SIMS.gas = GasSim;
+  SIMS.gas = GasSim;
 
-/* ── Relief ──
+  /* ── Relief ──
    From shapes to a landscape. Every texel learns the way to the nearest outline (jump flooding, with the outline placed
    inside the texel by its coverage), so slopes keep their width and meet in clean ridges. This runs only when a shape changes. */
 
-const WAY = `#version 300 es
+  const WAY = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D; in vec2 vUv; out vec4 o; uniform sampler2D uPrev, uMask;
 vec4 at(sampler2D s, ivec2 p){ return texelFetch(s, clamp(p, ivec2(0), textureSize(s, 0) - 1), 0); }
 `;
-const BEYOND = `
+  const BEYOND = `
 float beyond(vec2 n, float a){                      // from coverage to distance, for an outline at any angle
   n = abs(n); float x = max(n.x, n.y), y = min(n.x, n.y), c = .5*y/max(x, 1e-4);
   return y < .01 ? a - .5 : a < c ? sqrt(2.*x*y*a) - .5*(x + y) : a < 1. - c ? (a - .5)*x : .5*(x + y) - sqrt(2.*x*y*(1. - a));
 }
 `;
-SOURCES['way-seed'] = () => WAY + BEYOND + `
+  SOURCES["way-seed"] = () =>
+    WAY +
+    BEYOND +
+    `
 uniform float uNormals;
 vec2 seed(int k){
   ivec2 p = ivec2(gl_FragCoord.xy); float a[9]; for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) a[j*3 + i] = at(uMask, p + ivec2(i - 1, j - 1))[k];
@@ -1659,7 +2741,9 @@ vec2 seed(int k){
   return rim ? n*beyond(n, clamp(c, 0., 1.)) : vec2(900.);
 }
 void main(){ o = vec4(seed(0), seed(2)); }`;
-SOURCES['way-jump'] = () => WAY + `
+  SOURCES["way-jump"] = () =>
+    WAY +
+    `
 uniform int uStep;
 void main(){
   ivec2 p = ivec2(gl_FragCoord.xy), m = textureSize(uPrev, 0); o = texelFetch(uPrev, p, 0); float a = dot(o.xy, o.xy), b = dot(o.zw, o.zw);
@@ -1668,7 +2752,10 @@ void main(){
     vec4 c = texelFetch(uPrev, q, 0) + vec4(s, s); float e = dot(c.xy, c.xy), f = dot(c.zw, c.zw); if (e < a){ a = e; o.xy = c.xy; } if (f < b){ b = f; o.zw = c.zw; }
   }
 }`;
-SOURCES['way-length'] = () => WAY + BEYOND + `
+  SOURCES["way-length"] = () =>
+    WAY +
+    BEYOND +
+    `
 uniform sampler2D uNormal; uniform float uUnit, uReach;
 float far(vec2 w, int k, bool in_){                 // measured to a line through the nearest bit of outline, so slopes stay flat, or to a corner
   float l = length(w); if (l > uReach) return (in_ ? 1. : -1.)*(l > 400. ? 999. : l/uUnit);
@@ -1681,7 +2768,9 @@ float far(vec2 w, int k, bool in_){                 // measured to a line throug
   return mix(d, l, smoothstep(.65, 1.25, abs(dot(w, t))))*(in_ ? 1. : -1.)/uUnit;
 }
 void main(){ ivec2 p = ivec2(gl_FragCoord.xy); vec4 w = texelFetch(uPrev, p, 0), m = texelFetch(uMask, p, 0); o = vec4(far(w.xy, 0, m.r > .5), far(w.zw, 1, m.b > .5), 0., 1.); }`;
-SOURCES['relief-x'] = () => HEAD + `
+  SOURCES["relief-x"] = () =>
+    HEAD +
+    `
 uniform sampler2D uPrev; uniform vec4 uForm; uniform vec2 uStep; uniform float uSoftness, uEdge; uniform int uBorder;     // blur in texels, slope of the plate's edge, border-style
 float slope(float d, float b){ float u = 1. - clamp(d/b, 0., 1.); u = u > .2 ? u : u*u/.4 + .1; return b*(1. - u)/.9; }
 vec3 beat(vec2 p, float m, float gap){             // a rhythm along the outline: place within one beat, distance from the middle of the border, and from the beat itself
@@ -1713,670 +2802,1716 @@ void main(){                                       // blurred and differentiated
   for (int i = -7; i <= 7; i++){ float x = float(i*s), g = exp(-.5*x*x/(uSoftness*uSoftness)), h = height(p + ivec2(i*s, 0)).x; n += g; a += g*h; b += g*x*h; }
   phloOut = vec4(b/(n*uSoftness*uSoftness), a/n, height(p).y, 1.);
 }`;
-SOURCES['relief-y'] = () => WAY + `
+  SOURCES["relief-y"] = () =>
+    WAY +
+    `
 uniform float uSoftness, uUnit, uHasMask;
 void main(){
   ivec2 p = ivec2(gl_FragCoord.xy); float n = 0., a = 0., b = 0., c = 0.; int s = uSoftness > 2.6 ? 2 : 1;
   for (int i = -7; i <= 7; i++){ float y = float(i*s), g = exp(-.5*y*y/(uSoftness*uSoftness)); vec2 h = at(uPrev, p + ivec2(0, i*s)).xy; n += g; a += g*h.x; b += g*y*h.y; c += g*h.y; }
   o = vec4(a/n*uUnit, b/(n*uSoftness*uSoftness)*uUnit, c/n, max(at(uPrev, p).z, uHasMask > .5 ? at(uMask, p).r : 0.));
 }`;
-SOURCES['relief-low'] = () => WAY + `
+  SOURCES["relief-low"] = () =>
+    WAY +
+    `
 void main(){ vec2 e = .9/vec2(textureSize(uPrev, 0)); float h = 0.; for (int i = 0; i < 4; i++) h += texture(uPrev, vUv + e*vec2(i % 2 == 0 ? -1. : 1., i < 2 ? -1. : 1.)).z; o = vec4(h*.25, h*.25, texture(uMask, vUv).r, 1.); }`;
 
-// Star glints: find the brightest spot in every small square, keep it if no neighbour is brighter, and draw a star there.
-SOURCES['gold-hot'] = () => HEAD + enc() + METAL + `
+  // Star glints: find the brightest spot in every small square, keep it if no neighbour is brighter, and draw a star there.
+  SOURCES["gold-hot"] = () =>
+    HEAD +
+    enc() +
+    METAL +
+    `
 void main(){ vec2 p = vUv*uSize; float a, b, L = light(p, a, b); L *= uForm.w > .5 ? step(edge(p), -.5) : step(.6, mask(p).r); phloOut = vec4(L, 0., 0., 1.); }`;
-SOURCES['gold-pick'] = () => WAY + `
+  SOURCES["gold-pick"] = () =>
+    WAY +
+    `
 uniform int uCell;
 void main(){ ivec2 c = ivec2(gl_FragCoord.xy)*uCell; o = vec4(0.); for (int j = 0; j < uCell; j++) for (int i = 0; i < uCell; i++){ ivec2 q = c + ivec2(i, j); float v = at(uPrev, q).r; if (v > o.x) o = vec4(v, (vec2(q) + .5)/vec2(textureSize(uPrev, 0)), 1.); } }`;
-VERTS['gold-star'] = () => `#version 300 es
+  VERTS["gold-star"] = () => `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D; uniform sampler2D uPrev; uniform vec2 uSize; uniform float uPx, uSparks, uBig; out float vA;
 void main(){
   ivec2 m = textureSize(uPrev, 0), c = ivec2(gl_VertexID % m.x, gl_VertexID / m.x); vec4 v = texelFetch(uPrev, c, 0); float best = 1.;
   for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++){ ivec2 q = c + ivec2(i, j); if (q.x < 0 || q.y < 0 || q.x >= m.x || q.y >= m.y || q == c) continue; float w = texelFetch(uPrev, q, 0).x; if (w > v.x || w == v.x && gl_VertexID > q.y*m.x + q.x) best = 0.; }
   vA = smoothstep(2.6, 6.5, v.x)*best*min(uSparks, 1.); gl_PointSize = min(uBig*(.45 + .55*vA)*(.6 + .4*uSparks)/uPx, 512.); gl_Position = vA < .02 ? vec4(2., 2., 0., 1.) : vec4(v.yz*2. - 1., 0., 1.);
 }`;
-SOURCES['gold-star'] = () => `#version 300 es
+  SOURCES["gold-star"] = () => `#version 300 es
 precision highp float; in float vA; out vec4 o; uniform vec3 uTint;
 float ray(vec2 d, float thin, float len){ return exp(-abs(d.x)*thin)*pow(max(1. - abs(d.y)/len, 0.), 2.6); }
 void main(){ vec2 d = gl_PointCoord*2. - 1., e = vec2(d.x + d.y, d.x - d.y)*.7071; float r = dot(d, d), a = ray(d, 34., 1.) + ray(d.yx, 34., .82) + .45*(ray(e, 46., .42) + ray(e.yx, 46., .42)) + exp(-r*90.)*1.2 + exp(-r*14.)*.16; a = min(a*vA, 1.)*smoothstep(1., .7, r); o = vec4(uTint*a, a); }`;
 
-const BORDERS = ['solid', 'double', 'dotted', 'dashed', 'groove', 'ridge', 'inset', 'outset'];
-const RELIEF = ['way-seed', 'way-jump', 'way-length', 'relief-x', 'relief-y', 'relief-low', 'blur', 'gold-hot', 'gold-pick', 'gold-star'];
-class ReliefSim {
-  constructor() { this.t = {}; this.key = ''; this.last = ''; this.next = 2.4; }
-  form(b) {                                         // widths of the slopes, in CSS px
-    const P = b.P, plate = b.from !== FROM.text, big = b.mask ? b.mask.big || 0 : 0;
-    const box = b.mask ? Math.min(...b.mask.items.filter(i => !i.glyphs && i.role !== 'break').map(i => Math.min(i.at[2], i.at[3])), 1e4) : 1e4;
-    this.edge = P.bevel || clamp(Math.min(b.w, b.h) * .075, 2, 16); this.border = Math.max(0, BORDERS.indexOf(b.cs.borderLeftStyle));
-    return [P.bevel || (big ? clamp(big * (plate ? .074 : .088), 1.6, 30) : box < 1e4 ? clamp(box * .16, 2.5, 18) : this.edge), plate ? b.host.clientLeft : 0, P.depth, plate ? 1 : 0];
-  }
-  build(b) {
-    const T = this.t, raw = b.mask && b.mask.raw, k = raw ? 0 : Math.min(2, 2048 / Math.max(b.W, b.H)), swap = () => { [T.a, T.b] = [T.b, T.a]; };
-    const w = raw ? b.mask.cv.width : Math.max(2, Math.round(b.W * k)), h = raw ? b.mask.cv.height : Math.max(2, Math.round(b.H * k)), unit = w / b.W, up = n => Math.max(2, Math.round(n));
-    if (!T.a || T.a.w !== w || T.a.h !== h) {
-      this.free(); for (const n of ['a', 'b']) T[n] = target(w, h, 'rgba'); for (const n of ['deep', 'deep2']) T[n] = target(up(b.W / 3), up(b.H / 3), 'rgba');
-      T.hot = target(up(b.W / 2), up(b.H / 2), 'r'); T.pick = target(Math.ceil(T.hot.w / 12), Math.ceil(T.hot.h / 12), 'rgba');
+  const BORDERS = [
+    "solid",
+    "double",
+    "dotted",
+    "dashed",
+    "groove",
+    "ridge",
+    "inset",
+    "outset",
+  ];
+  const RELIEF = [
+    "way-seed",
+    "way-jump",
+    "way-length",
+    "relief-x",
+    "relief-y",
+    "relief-low",
+    "blur",
+    "gold-hot",
+    "gold-pick",
+    "gold-star",
+  ];
+  class ReliefSim {
+    constructor() {
+      this.t = {};
+      this.key = "";
+      this.last = "";
+      this.next = 2.4;
     }
-    if (raw) {
-      const n = target(w, h, 'rgba'); use('way-seed'); tex(1, 'uMask', raw); f1('uNormals', 1); into(n); f1('uNormals', 0); into(T.a);
-      use('way-jump'); let s = 1; while (s < clamp(this.shape[0] * unit * 1.25, 4, 160)) s *= 2;
-      for (; s >= 1; s /= 2) { i1('uStep', s); tex(4, 'uPrev', T.a.tex); into(T.b); swap(); }
-      i1('uStep', 1); tex(4, 'uPrev', T.a.tex); into(T.b); swap();
-      use('way-length'); tex(1, 'uMask', raw); tex(5, 'uNormal', n.tex); f1('uUnit', unit); f1('uReach', this.shape[0] * unit * 1.2 + 3); tex(4, 'uPrev', T.a.tex); into(T.b); swap(); drop(n);
+    form(b) {
+      // widths of the slopes, in CSS px
+      const P = b.P,
+        plate = b.from !== FROM.text,
+        big = b.mask ? b.mask.big || 0 : 0;
+      const box = b.mask
+        ? Math.min(
+            ...b.mask.items
+              .filter((i) => !i.glyphs && i.role !== "break")
+              .map((i) => Math.min(i.at[2], i.at[3])),
+            1e4,
+          )
+        : 1e4;
+      this.edge = P.bevel || clamp(Math.min(b.w, b.h) * 0.075, 2, 16);
+      this.border = Math.max(0, BORDERS.indexOf(b.cs.borderLeftStyle));
+      return [
+        P.bevel ||
+          (big
+            ? clamp(big * (plate ? 0.074 : 0.088), 1.6, 30)
+            : box < 1e4
+              ? clamp(box * 0.16, 2.5, 18)
+              : this.edge),
+        plate ? b.host.clientLeft : 0,
+        P.depth,
+        plate ? 1 : 0,
+      ];
     }
-    const softness = Math.max(clamp(this.shape[0] * .078, .5, 1.75) * unit, .7);
-    use('relief-x'); b.uniforms(0); f4('uForm', ...this.shape); f1('uSoftness', softness); f1('uEdge', this.edge); i1('uBorder', this.border); tex(4, 'uPrev', T.a.tex); into(T.b); swap();
-    use('relief-y'); tex(1, 'uMask', raw || gpu.none); f1('uHasMask', raw ? 1 : 0); f1('uSoftness', softness); f1('uUnit', unit); tex(4, 'uPrev', T.a.tex); into(T.b); swap();
-    use('relief-low'); tex(4, 'uPrev', T.a.tex); tex(1, 'uMask', raw || gpu.none); into(T.deep);
-    use('blur'); const r = this.shape[0] / 3; f3('uSigma', clamp(r * .35, .7, 4), clamp(r * 1.5, 1, 6), clamp(r * 1.1, 1, 6));
-    for (let i = 0; i < 2; i++) { f2('uStep', 1 / T.deep.w, 0); tex(4, 'uPrev', T.deep.tex); into(T.deep2); f2('uStep', 0, 1 / T.deep.h); tex(4, 'uPrev', T.deep2.tex); into(T.deep); }
-  }
-  step(b, dt) {
-    for (const k of [b.name, ...RELIEF]) if (!use(k)) return false;
-    const P = b.P, r = b.rect, hold = !dt, kx = r ? b.w / (r.width || 1) : 1, T = this.t;
-    this.shape = this.form(b);
-    const key = [b.W, b.H, b.radius, b.from, this.edge, this.border, this.shape[0], this.shape[1], b.mask && b.mask.v].join();
-    if (key !== this.key) { this.key = key; this.build(b); this.around = behind(b.host).map(toLin); }
-    // the lamp: the pointer, wherever it is on the page, or a place above the metal
-    const reach = clamp(Math.hypot(b.w, b.h) * .55, 90, 620), on = !hold && P.touch > 0 && r && pointer.when > 0 && (pointer.type === 'mouse' || pointer.down);
-    const lean = !hold && tilt.on, to = hold && !b.still && this.lamp ? this.lamp : on ? [(pointer.x - r.left) * kx + b.bleed[3], (r.bottom - pointer.y) * kx + b.bleed[2]] : lean ? [b.W / 2 + tilt.x * reach * 1.5, b.H / 2 + (.25 + tilt.y * 1.5) * reach] : [b.bleed[3] + b.w * .27, b.bleed[2] + b.h * 1.06], k = hold || !this.lamp ? 1 : 1 - Math.exp(-dt * 9);
-    this.lamp = this.lamp ? this.lamp.map((v, i) => Math.abs(to[i] - v) < .3 ? to[i] : lerp(v, to[i], k)) : to; this.high = clamp(reach * .42, 34, 210); this.reach = reach;
-    // the eye: in front of the middle of the window, so scrolling moves the reflections
-    this.eye = r && !b.still ? [clamp((innerWidth / 2 - r.left) * kx, -2400, b.w + 2400) + b.bleed[3], clamp((r.bottom - innerHeight / 2) * kx, -2400, b.h + 2400) + b.bleed[2]] : [b.W / 2, b.H * .5];
-    if (lean) { this.eye[0] += tilt.x * 1500; this.eye[1] += tilt.y * 1500; }
-    // now and then a gleam
-    if (!hold && P.sparks > 0 && P.speed > 0) { this.next -= dt; if (this.next < -1.5) this.next = 5 + 6 * b.vit.r(); }
-    this.gleam = !hold && this.next < 0 ? lerp(-1.5, 1.5, -this.next / 1.5) : 9;
-    const sig = [key, b.palText, b.palMix, b.finish, ...Object.values(P), ...this.lamp.map(v => v.toFixed(1)), ...this.eye.map(v => v.toFixed(1)), this.gleam].join();
-    const same = sig === this.last, size = b.pw + 'x' + b.ph; this.quiet = same ? (this.quiet || 0) + dt : 0; b.rest = this.quiet > .16 + b.id % 9 * .04;
-    if (same && size === this.size) return false;   // nothing changed: the picture on the page is still right
-    this.last = sig; this.size = size;
-    if (P.sparks > 0) { use('gold-hot'); b.uniforms(b.t); this.bind(b); into(T.hot); use('gold-pick'); i1('uCell', 12); tex(4, 'uPrev', T.hot.tex); into(T.pick); }
-    return true;
-  }
-  bind(b) {
-    const T = this.t; f4('uForm', ...this.shape); f4('uLamp', ...this.lamp, this.high, 1); f4('uEye', ...this.eye, 1250, this.reach); f3('uAround', ...this.around); f1('uGleam', this.gleam); i1('uFinish', b.finish);
-    tex(4, 'uRelief', T.a.tex); tex(5, 'uDeep', T.deep.tex);
-  }
-  over(b, x, y) {
-    if (!b.P.sparks || !use('gold-star')) return;
-    const T = this.t, r = ramp(b.palText), i = 250 * 4; f2('uSize', b.W, b.H); f1('uPx', b.W / b.pw); f1('uSparks', b.P.sparks); f1('uBig', clamp(Math.min(b.w, b.h) * .8, 26, 150)); f3('uTint', r[i] / 255, r[i + 1] / 255, r[i + 2] / 255); tex(4, 'uPrev', T.pick.tex);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, b.pw, b.ph);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(x, y, b.pw, b.ph); gl.drawArrays(gl.POINTS, 0, T.pick.w * T.pick.h);
-    gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);
-  }
-  free() { for (const k in this.t) { drop(this.t[k]); delete this.t[k]; } }
-}
-SIMS.relief = ReliefSim;
-
-// A tilted phone moves the light. The way it is held becomes level after a while, so any grip works.
-const tilt = { on: false, x: 0, y: 0, base: null, first: null };
-function leaned(e) {
-  if (e.gamma === null || e.beta === null) return;
-  const a = (screen.orientation ? screen.orientation.angle : 0) * Math.PI / 180, x = clamp(e.gamma, -80, 80), y = clamp(e.beta, -80, 80), v = [x * Math.cos(a) + y * Math.sin(a), y * Math.cos(a) - x * Math.sin(a)];
-  const B = tilt.base = tilt.base || v.slice(); for (const i of [0, 1]) B[i] = lerp(B[i], v[i], .006);
-  tilt.x = lerp(tilt.x, clamp((v[0] - B[0]) / 28, -1, 1), .25); tilt.y = lerp(tilt.y, clamp((v[1] - B[1]) / -28, -1, 1), .25); tilt.on = true;
-  if (tilt.first) { tilt.first(true); tilt.first = null; }
-  wake();
-}
-function behind(el) {                               // the colour of the page around an element
-  for (let p = el.parentElement; p; p = p.parentElement) { const c = getComputedStyle(p).backgroundColor; if (!CLEAR.test(c)) return rgb(c); }
-  return [1, 1, 1];
-}
-
-/* ───────────────────────── 7  Masks ───────────────────────── */
-// Children of a burning element can take part. The kit reads their shape from the DOM:
-//   .phlo-fuel   burns (red channel)        .phlo-break  stays calm behind it (green)
-//   .phlo-solid  fire, water or gas flows around it, it throws a shadow in smoke and fog, and it stands out of gold
-//   .phlo-etch   pressed or engraved into the surface, or lying under it        .phlo-float  drifts on water
-
-const ROLES = { fuel: '#f00', break: '#0f0', solid: '#00f', etch: '#00f', float: '#f00' };
-const ROLE_CSS = Object.keys(ROLES).map(r => '.phlo-' + r).join();
-const SVG = 'http://www.w3.org/2000/svg';
-const CLEAR = /^(transparent|rgba\(\d+, \d+, \d+, 0\))$/;
-
-class Mask {
-  constructor(b) {
-    this.b = b; this.items = []; this.sig = ''; this.stale = true; this.v = 0;
-    this.cv = document.createElement('canvas'); this.cx = this.cv.getContext('2d');
-    this.raw = null; this.soft = this.tmp = null;
-  }
-  collect() {                             // who takes part, and the outlines of their letters
-    const host = this.b.host, old = new Map(this.items.map(i => [i.el, i]));
-    const own = this.b.from === FROM.text && !host.querySelector('.phlo-fuel') ? [host] : [];
-    const me = this.b.def.metal && !own.length ? Object.keys(ROLES).find(r => r !== 'break' && host.classList.contains('phlo-' + r)) : '';      // gold can also shape its own words
-    if (me) own.push(host);
-    this.items = [...own, ...host.querySelectorAll(ROLE_CSS)]
-      .filter(el => el === host || ownerOf(el) === host)
-      .map(el => {
-        const role = el === host ? me || 'fuel' : Object.keys(ROLES).find(r => el.classList.contains('phlo-' + r));
-        const cs = getComputedStyle(el), prev = old.get(el);
-        const boxed = el !== host && (VOID.test(el.tagName) || role === 'break' || el.classList.contains('phlo-box') || !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(cs.backgroundColor) || cs.backgroundImage !== 'none' || !el.textContent.trim());
-        // a border without a background is a ring. Gold hides backgrounds, so the first look counts
-        const line = parseFloat(cs.borderLeftWidth) || 0, hollow = prev ? prev.hollow : boxed && line > .5 && CLEAR.test(cs.backgroundColor) && (this.b.def.gas || this.b.def.metal) ? line : 0;
-        return { el, role, hollow, art: /^(svg|img)$/i.test(el.tagName) && role !== 'break' ? this.trace(el, prev) : null, swim: prev && prev.swim, radius: cornerOf(cs, el), glyphs: boxed ? null : this.letters(el), dx: 0, dy: 0, at: prev ? prev.at : null };
-      });
-    this.stale = false; this.sig = '';
-  }
-  trace(el, prev) {                       // a logo takes part with its own shape
-    if (prev && prev.art) return prev.art;
-    const art = { img: el, ok: false }, w = Math.ceil(el.clientWidth || el.getBoundingClientRect().width) || 64, h = Math.ceil(el.clientHeight || el.getBoundingClientRect().height) || 64;
-    const done = () => { art.ok = true; this.sig = ''; wake(); };
-    if (el.tagName === 'IMG') { if (el.complete && el.naturalWidth) art.ok = true; else el.addEventListener('load', done, { once: true }); return art; }
-    const c = el.cloneNode(true), from = [el, ...el.querySelectorAll('*')], to = [c, ...c.querySelectorAll('*')];
-    from.forEach((n, i) => { const s = getComputedStyle(n); for (const p of ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'display']) to[i].style.setProperty(p, s.getPropertyValue(p)); });
-    for (const u of c.querySelectorAll('use')) {      // an icon from a sprite sheet brings its symbol along
-      const id = (u.getAttribute('href') || u.getAttribute('xlink:href') || '').slice(1), s = id && !c.querySelector('#' + CSS.escape(id)) && document.getElementById(id);
-      if (s) c.appendChild(document.createElementNS(SVG, 'defs')).append(s.cloneNode(true));
-    }
-    c.setAttribute('xmlns', SVG); c.setAttribute('width', w * 3); c.setAttribute('height', h * 3); c.removeAttribute('class'); c.style.opacity = '1';
-    art.img = new Image(); art.img.onload = done; art.img.src = 'data:image/svg+xml,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
-    return art;
-  }
-  letters(el) {
-    const out = [], o = el.getBoundingClientRect(), k = el.offsetWidth && o.width ? el.offsetWidth / o.width : 1, range = document.createRange(), cx = this.cx;
-    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let node; node = walk.nextNode();) {
-      if (!node.data.trim()) continue;
-      const cs = getComputedStyle(node.parentElement);
-      const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-      cx.font = font;
-      if ('fontStretch' in cx) try { cx.fontStretch = stretchName(cs.fontStretch); } catch (e) { /* older browsers */ }
-      const m = cx.measureText('H'), up = m.fontBoundingBoxAscent || parseFloat(cs.fontSize) * .8, dn = m.fontBoundingBoxDescent || parseFloat(cs.fontSize) * .2;
-      const upper = cs.textTransform === 'uppercase', lower = cs.textTransform === 'lowercase';
-      let i = 0;
-      for (const ch of node.data) {
-        range.setStart(node, i); range.setEnd(node, i += ch.length);
-        if (!ch.trim()) continue;
-        const r = range.getClientRects()[0];
-        if (!r || !r.width) continue;
-        out.push({ ch: upper ? ch.toUpperCase() : lower ? ch.toLowerCase() : ch, font, stretch: cs.fontStretch, x: (r.left - o.left) * k, y: (r.top - o.top) * k + (r.height * k - up - dn) / 2 + up });
+    build(b) {
+      const T = this.t,
+        raw = b.mask && b.mask.raw,
+        k = raw ? 0 : Math.min(2, 2048 / Math.max(b.W, b.H)),
+        swap = () => {
+          [T.a, T.b] = [T.b, T.a];
+        };
+      const w = raw ? b.mask.cv.width : Math.max(2, Math.round(b.W * k)),
+        h = raw ? b.mask.cv.height : Math.max(2, Math.round(b.H * k)),
+        unit = w / b.W,
+        up = (n) => Math.max(2, Math.round(n));
+      if (!T.a || T.a.w !== w || T.a.h !== h) {
+        this.free();
+        for (const n of ["a", "b"]) T[n] = target(w, h, "rgba");
+        for (const n of ["deep", "deep2"])
+          T[n] = target(up(b.W / 3), up(b.H / 3), "rgba");
+        T.hot = target(up(b.W / 2), up(b.H / 2), "r");
+        T.pick = target(
+          Math.ceil(T.hot.w / 12),
+          Math.ceil(T.hot.h / 12),
+          "rgba",
+        );
       }
-    }
-    return out;
-  }
-  update(rect, dt) {                      // redraw only when something moved
-    if (this.stale) this.collect();
-    const b = this.b, kx = b.w / (rect.width || 1), ky = b.h / (rect.height || 1);
-    let sig = b.W + ',' + b.H;
-    for (const it of this.items) {
-      const r = it.el.getBoundingClientRect(), x = (r.left - rect.left) * kx + b.bleed[3], y = (r.top - rect.top) * ky + b.bleed[0];
-      it.dx = it.at && dt ? x - it.at[0] : 0; it.dy = it.at && dt ? y - it.at[1] : 0;
-      it.at = [x, y, r.width * kx, r.height * ky];
-      sig += '|' + it.at.map(v => v.toFixed(1));
-    }
-    if (sig === this.sig) return;
-    this.sig = sig; this.v++;
-    const fine = this.items.some(i => i.role === 'etch' || i.role === 'fuel' || i.role === 'solid');      // only drawn shapes need sharp edges
-    const k = !fine ? Math.min(.5, 1024 / Math.max(b.W, b.H)) : b.def.gas ? Math.min(1, 1024 / Math.max(b.W, b.H)) : Math.min(b.def.metal ? 2 : window.devicePixelRatio || 1, 2, 2048 / Math.max(b.W, b.H)), cv = this.cv, cx = this.cx;
-    const w = Math.max(1, Math.round(b.W * k)), h = Math.max(1, Math.round(b.H * k));
-    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-    cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalCompositeOperation = 'source-over';
-    cx.fillStyle = '#000'; cx.fillRect(0, 0, w, h);
-    cx.setTransform(w / b.W, 0, 0, h / b.H, 0, 0); cx.globalCompositeOperation = 'lighter';
-    let big = 0;
-    for (const it of this.items) {
-      cx.fillStyle = it.role === 'solid' && (b.name === 'water' || b.def.metal) ? '#f00' : it.role === 'float' && b.def.gas ? '#00f' : ROLES[it.role];
-      const [x, y, iw, ih] = it.at;
-      if (it.art) { if (it.art.ok) it.el.classList.toggle('phlo-shaped', this.stamp(cx, it.art.img, cx.fillStyle, x, y, iw, ih, w / b.W)); continue; }
-      if (it.glyphs) for (const g of it.glyphs) {
-        if (cx.font !== g.font) cx.font = g.font;
-        if ('fontStretch' in cx) try { cx.fontStretch = stretchName(g.stretch); } catch (e) { /* older browsers */ }
-        big = Math.max(big, parseFloat(/([\d.]+)px/.exec(g.font)?.[1]) || 0);
-        cx.fillText(g.ch, x + g.x, y + g.y);
-      } else {
-        cx.beginPath();
-        const pad = it.role === 'break' ? 5 : 0, r = Math.min(it.radius + pad, iw / 2 + pad, ih / 2 + pad);
-        if (cx.roundRect) cx.roundRect(x - pad, y - pad, iw + 2 * pad, ih + 2 * pad, Math.max(r, 0)); else cx.rect(x - pad, y - pad, iw + 2 * pad, ih + 2 * pad);
-        const q = it.hollow; if (q && cx.roundRect && iw > 2 * q && ih > 2 * q) cx.roundRect(x + q, y + q, iw - 2 * q, ih - 2 * q, Math.max(Math.min(it.radius, iw / 2, ih / 2) - q, 0));
-        cx.fill('evenodd');
+      if (raw) {
+        const n = target(w, h, "rgba");
+        use("way-seed");
+        tex(1, "uMask", raw);
+        f1("uNormals", 1);
+        into(n);
+        f1("uNormals", 0);
+        into(T.a);
+        use("way-jump");
+        let s = 1;
+        while (s < clamp(this.shape[0] * unit * 1.25, 4, 160)) s *= 2;
+        for (; s >= 1; s /= 2) {
+          i1("uStep", s);
+          tex(4, "uPrev", T.a.tex);
+          into(T.b);
+          swap();
+        }
+        i1("uStep", 1);
+        tex(4, "uPrev", T.a.tex);
+        into(T.b);
+        swap();
+        use("way-length");
+        tex(1, "uMask", raw);
+        tex(5, "uNormal", n.tex);
+        f1("uUnit", unit);
+        f1("uReach", this.shape[0] * unit * 1.2 + 3);
+        tex(4, "uPrev", T.a.tex);
+        into(T.b);
+        swap();
+        drop(n);
       }
-    }
-    this.big = big;
-    this.raw = this.raw || gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.raw);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cv);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    filter(gl.LINEAR);
-    // a blurred copy: wide for firebreaks, and in proportion to the type size for etched letters
-    const sw = Math.max(1, Math.round(b.W / 2)), sh = Math.max(1, Math.round(b.H / 2));
-    if (!this.soft || this.soft.w !== sw || this.soft.h !== sh) {
-      drop(this.soft); drop(this.tmp);
-      this.soft = target(sw, sh, 'rgba'); this.tmp = target(sw, sh, 'rgba');
-    }
-    if (use('blur')) {
-      f3('uSigma', b.name === 'water' ? 3.6 : 2, 7, b.def.metal ? 4.5 : clamp(big * .022, .9, 5));
+      const softness = Math.max(
+        clamp(this.shape[0] * 0.078, 0.5, 1.75) * unit,
+        0.7,
+      );
+      use("relief-x");
+      b.uniforms(0);
+      f4("uForm", ...this.shape);
+      f1("uSoftness", softness);
+      f1("uEdge", this.edge);
+      i1("uBorder", this.border);
+      tex(4, "uPrev", T.a.tex);
+      into(T.b);
+      swap();
+      use("relief-y");
+      tex(1, "uMask", raw || gpu.none);
+      f1("uHasMask", raw ? 1 : 0);
+      f1("uSoftness", softness);
+      f1("uUnit", unit);
+      tex(4, "uPrev", T.a.tex);
+      into(T.b);
+      swap();
+      use("relief-low");
+      tex(4, "uPrev", T.a.tex);
+      tex(1, "uMask", raw || gpu.none);
+      into(T.deep);
+      use("blur");
+      const r = this.shape[0] / 3;
+      f3(
+        "uSigma",
+        clamp(r * 0.35, 0.7, 4),
+        clamp(r * 1.5, 1, 6),
+        clamp(r * 1.1, 1, 6),
+      );
       for (let i = 0; i < 2; i++) {
-        f2('uStep', 1 / sw, 0); tex(0, 'uPrev', i ? this.soft.tex : this.raw); into(this.tmp);
-        f2('uStep', 0, 1 / sh); tex(0, 'uPrev', this.tmp.tex); into(this.soft);
+        f2("uStep", 1 / T.deep.w, 0);
+        tex(4, "uPrev", T.deep.tex);
+        into(T.deep2);
+        f2("uStep", 0, 1 / T.deep.h);
+        tex(4, "uPrev", T.deep2.tex);
+        into(T.deep);
+      }
+    }
+    step(b, dt) {
+      for (const k of [b.name, ...RELIEF]) if (!use(k)) return false;
+      const P = b.P,
+        r = b.rect,
+        hold = !dt,
+        kx = r ? b.w / (r.width || 1) : 1,
+        T = this.t;
+      this.shape = this.form(b);
+      const key = [
+        b.W,
+        b.H,
+        b.radius,
+        b.from,
+        this.edge,
+        this.border,
+        this.shape[0],
+        this.shape[1],
+        b.mask && b.mask.v,
+      ].join();
+      if (key !== this.key) {
+        this.key = key;
+        this.build(b);
+        this.around = behind(b.host).map(toLin);
+      }
+      // the lamp: the pointer, wherever it is on the page, or a place above the metal
+      const reach = clamp(Math.hypot(b.w, b.h) * 0.55, 90, 620),
+        on =
+          !hold &&
+          P.touch > 0 &&
+          r &&
+          pointer.when > 0 &&
+          (pointer.type === "mouse" || pointer.down);
+      const lean = !hold && tilt.on,
+        to =
+          hold && !b.still && this.lamp
+            ? this.lamp
+            : on
+              ? [
+                  (pointer.x - r.left) * kx + b.bleed[3],
+                  (r.bottom - pointer.y) * kx + b.bleed[2],
+                ]
+              : lean
+                ? [
+                    b.W / 2 + tilt.x * reach * 1.5,
+                    b.H / 2 + (0.25 + tilt.y * 1.5) * reach,
+                  ]
+                : [b.bleed[3] + b.w * 0.27, b.bleed[2] + b.h * 1.06],
+        k = hold || !this.lamp ? 1 : 1 - Math.exp(-dt * 9);
+      this.lamp = this.lamp
+        ? this.lamp.map((v, i) =>
+            Math.abs(to[i] - v) < 0.3 ? to[i] : lerp(v, to[i], k),
+          )
+        : to;
+      this.high = clamp(reach * 0.42, 34, 210);
+      this.reach = reach;
+      // the eye: in front of the middle of the window, so scrolling moves the reflections
+      this.eye =
+        r && !b.still
+          ? [
+              clamp((innerWidth / 2 - r.left) * kx, -2400, b.w + 2400) +
+                b.bleed[3],
+              clamp((r.bottom - innerHeight / 2) * kx, -2400, b.h + 2400) +
+                b.bleed[2],
+            ]
+          : [b.W / 2, b.H * 0.5];
+      if (lean) {
+        this.eye[0] += tilt.x * 1500;
+        this.eye[1] += tilt.y * 1500;
+      }
+      // now and then a gleam
+      if (!hold && P.sparks > 0 && P.speed > 0) {
+        this.next -= dt;
+        if (this.next < -1.5) this.next = 5 + 6 * b.vit.r();
+      }
+      this.gleam =
+        !hold && this.next < 0 ? lerp(-1.5, 1.5, -this.next / 1.5) : 9;
+      const sig = [
+        key,
+        b.palText,
+        b.palMix,
+        b.finish,
+        ...Object.values(P),
+        ...this.lamp.map((v) => v.toFixed(1)),
+        ...this.eye.map((v) => v.toFixed(1)),
+        this.gleam,
+      ].join();
+      const same = sig === this.last,
+        size = b.pw + "x" + b.ph;
+      this.quiet = same ? (this.quiet || 0) + dt : 0;
+      b.rest = this.quiet > 0.16 + (b.id % 9) * 0.04;
+      if (same && size === this.size) return false; // nothing changed: the picture on the page is still right
+      this.last = sig;
+      this.size = size;
+      if (P.sparks > 0) {
+        use("gold-hot");
+        b.uniforms(b.t);
+        this.bind(b);
+        into(T.hot);
+        use("gold-pick");
+        i1("uCell", 12);
+        tex(4, "uPrev", T.hot.tex);
+        into(T.pick);
+      }
+      return true;
+    }
+    bind(b) {
+      const T = this.t;
+      f4("uForm", ...this.shape);
+      f4("uLamp", ...this.lamp, this.high, 1);
+      f4("uEye", ...this.eye, 1250, this.reach);
+      f3("uAround", ...this.around);
+      f1("uGleam", this.gleam);
+      i1("uFinish", b.finish);
+      tex(4, "uRelief", T.a.tex);
+      tex(5, "uDeep", T.deep.tex);
+    }
+    over(b, x, y) {
+      if (!b.P.sparks || !use("gold-star")) return;
+      const T = this.t,
+        r = ramp(b.palText),
+        i = 250 * 4;
+      f2("uSize", b.W, b.H);
+      f1("uPx", b.W / b.pw);
+      f1("uSparks", b.P.sparks);
+      f1("uBig", clamp(Math.min(b.w, b.h) * 0.8, 26, 150));
+      f3("uTint", r[i] / 255, r[i + 1] / 255, r[i + 2] / 255);
+      tex(4, "uPrev", T.pick.tex);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(x, y, b.pw, b.ph);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(x, y, b.pw, b.ph);
+      gl.drawArrays(gl.POINTS, 0, T.pick.w * T.pick.h);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+    }
+    free() {
+      for (const k in this.t) {
+        drop(this.t[k]);
+        delete this.t[k];
       }
     }
   }
-  stamp(cx, img, color, x, y, w, h, k) {  // the outline of a picture, in one colour
-    const t = this.ink || (this.ink = document.createElement('canvas')), c = t.getContext('2d'); t.width = Math.max(1, Math.round(w * k)); t.height = Math.max(1, Math.round(h * k));
-    c.drawImage(img, 0, 0, t.width, t.height); c.globalCompositeOperation = 'source-in'; c.fillStyle = color; c.fillRect(0, 0, t.width, t.height);
-    try { c.getImageData(0, 0, 1, 1); } catch (e) { this.ink = null; return false; }      // a picture from another site cannot be read, so it stays as it is
-    cx.drawImage(t, x, y, w, h); return true;
+  SIMS.relief = ReliefSim;
+
+  // A tilted phone moves the light. The way it is held becomes level after a while, so any grip works.
+  const tilt = { on: false, x: 0, y: 0, base: null, first: null };
+  function leaned(e) {
+    if (e.gamma === null || e.beta === null) return;
+    const a =
+        ((screen.orientation ? screen.orientation.angle : 0) * Math.PI) / 180,
+      x = clamp(e.gamma, -80, 80),
+      y = clamp(e.beta, -80, 80),
+      v = [
+        x * Math.cos(a) + y * Math.sin(a),
+        y * Math.cos(a) - x * Math.sin(a),
+      ];
+    const B = (tilt.base = tilt.base || v.slice());
+    for (const i of [0, 1]) B[i] = lerp(B[i], v[i], 0.006);
+    tilt.x = lerp(tilt.x, clamp((v[0] - B[0]) / 28, -1, 1), 0.25);
+    tilt.y = lerp(tilt.y, clamp((v[1] - B[1]) / -28, -1, 1), 0.25);
+    tilt.on = true;
+    if (tilt.first) {
+      tilt.first(true);
+      tilt.first = null;
+    }
+    wake();
   }
-  free() { if (gl) { gl.deleteTexture(this.raw); drop(this.soft); drop(this.tmp); } this.raw = this.soft = this.tmp = null; this.sig = ''; }
-}
-function ownerOf(el) { let p = el.parentElement; while (p && !p.classList.contains('phlo-on')) p = p.parentElement; return p; }
-function cornerOf(cs, el) {               // corner radius in px, also when it was given in percent
-  const r = cs.borderTopLeftRadius, w = el.offsetWidth || 0, h = el.offsetHeight || 0;
-  return Math.min((parseFloat(r) || 0) * (/%/.test(r) ? Math.min(w, h) / 100 : 1), w / 2 || 1e4, h / 2 || 1e4);
-}
-function stretchName(v) {                 // canvas wants a keyword where CSS reports a percentage
-  const p = parseFloat(v);
-  return isNaN(p) ? v : p <= 56 ? 'ultra-condensed' : p <= 68 ? 'extra-condensed' : p <= 81 ? 'condensed' : p <= 93 ? 'semi-condensed'
-    : p <= 106 ? 'normal' : p <= 118 ? 'semi-expanded' : p <= 137 ? 'expanded' : p <= 175 ? 'extra-expanded' : 'ultra-expanded';
-}
-
-/* ───────────────────────── 8  Vitals ───────────────────────── */
-// What makes an element look alive rather than looped: a slow breath, hotspots that
-// swell, drift and die somewhere else, now and then a flare, and warmth where it is touched.
-
-const pointer = { x: -1e4, y: -1e4, speed: 0, when: -1e9, down: false };
-const point = (e, down) => {
-  const now = performance.now(), dt = Math.max(now - pointer.when, 8);
-  if (now - pointer.when < 300) pointer.speed = lerp(pointer.speed, Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) / dt, .4);
-  pointer.x = e.clientX; pointer.y = e.clientY; pointer.when = now; pointer.type = e.pointerType;
-  if (down !== undefined) pointer.down = down;
-};
-addEventListener('pointermove', e => point(e), { passive: true, capture: true });
-addEventListener('pointerdown', e => point(e, true), { passive: true, capture: true });
-for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => { point(e, false); if (e.pointerType !== 'mouse') pointer.when = -1e9; }, { passive: true, capture: true });
-document.documentElement.addEventListener('pointerleave', () => { pointer.when = -1e9; });
-
-class Vitals {
-  constructor(seed) {
-    this.r = rng(seed + 7); this.breath = 1; this.t = this.r() * 60;
-    this.spots = [.1, .43, .76].map(a => ({ age: a, life: 1, x: 0, y: 0, r: 1, amp: 0, dx: 0, dy: 0, fresh: true }));
-    this.ptr = { x: 0, y: 0, power: 0 }; this.flares = [];
+  function behind(el) {
+    // the colour of the page around an element
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const c = getComputedStyle(p).backgroundColor;
+      if (!CLEAR.test(c)) return rgb(c);
+    }
+    return [1, 1, 1];
   }
-  step(b, dt, rect) {
-    const t = this.t += dt, r = this.r, big = clamp(Math.min(Math.max(b.w, b.h) * .3, Math.min(b.w, b.h) * 1.1), 26, 420);
-    this.breath = 1 + .085 * Math.sin(t * .61) + .06 * Math.sin(t * 1.13 + 2) + .035 * Math.sin(t * 2.39 + 4);
-    for (const s of this.spots) {
-      s.age += dt / s.life;
-      if (s.age >= 1 || s.fresh) {
-        s.age = s.fresh ? s.age : 0; s.fresh = false; s.life = 6 + 3.5 * r();
-        s.x = b.bleed[3] + b.w * (.06 + .88 * r()); s.y = b.bleed[2] + b.h * (.1 + .8 * r());
-        s.r = big * (.55 + .6 * r()); s.amp = r() < .22 ? 1.5 : .75 + .35 * r();
-        const a = r() * 6.283; s.dx = Math.cos(a) * big * .07; s.dy = Math.sin(a) * big * .05;
+
+  /* ───────────────────────── 7  Masks ───────────────────────── */
+  // Children of a burning element can take part. The kit reads their shape from the DOM:
+  //   .phlo-fuel   burns (red channel)        .phlo-break  stays calm behind it (green)
+  //   .phlo-solid  fire, water or gas flows around it, it throws a shadow in smoke and fog, and it stands out of gold
+  //   .phlo-etch   pressed or engraved into the surface, or lying under it        .phlo-float  drifts on water
+
+  const ROLES = {
+    fuel: "#f00",
+    break: "#0f0",
+    solid: "#00f",
+    etch: "#00f",
+    float: "#f00",
+  };
+  const ROLE_CSS = Object.keys(ROLES)
+    .map((r) => ".phlo-" + r)
+    .join();
+  const SVG = "http://www.w3.org/2000/svg";
+  const CLEAR = /^(transparent|rgba\(\d+, \d+, \d+, 0\))$/;
+
+  class Mask {
+    constructor(b) {
+      this.b = b;
+      this.items = [];
+      this.sig = "";
+      this.stale = true;
+      this.v = 0;
+      this.cv = document.createElement("canvas");
+      this.cx = this.cv.getContext("2d");
+      this.raw = null;
+      this.soft = this.tmp = null;
+    }
+    collect() {
+      // who takes part, and the outlines of their letters
+      const host = this.b.host,
+        old = new Map(this.items.map((i) => [i.el, i]));
+      const own =
+        this.b.from === FROM.text && !host.querySelector(".phlo-fuel")
+          ? [host]
+          : [];
+      const me =
+        this.b.def.metal && !own.length
+          ? Object.keys(ROLES).find(
+              (r) => r !== "break" && host.classList.contains("phlo-" + r),
+            )
+          : ""; // gold can also shape its own words
+      if (me) own.push(host);
+      this.items = [...own, ...host.querySelectorAll(ROLE_CSS)]
+        .filter((el) => el === host || ownerOf(el) === host)
+        .map((el) => {
+          const role =
+            el === host
+              ? me || "fuel"
+              : Object.keys(ROLES).find((r) =>
+                  el.classList.contains("phlo-" + r),
+                );
+          const cs = getComputedStyle(el),
+            prev = old.get(el);
+          const boxed =
+            el !== host &&
+            (VOID.test(el.tagName) ||
+              role === "break" ||
+              el.classList.contains("phlo-box") ||
+              !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(cs.backgroundColor) ||
+              cs.backgroundImage !== "none" ||
+              !el.textContent.trim());
+          // a border without a background is a ring. Gold hides backgrounds, so the first look counts
+          const line = parseFloat(cs.borderLeftWidth) || 0,
+            hollow = prev
+              ? prev.hollow
+              : boxed &&
+                  line > 0.5 &&
+                  CLEAR.test(cs.backgroundColor) &&
+                  (this.b.def.gas || this.b.def.metal)
+                ? line
+                : 0;
+          return {
+            el,
+            role,
+            hollow,
+            art:
+              /^(svg|img)$/i.test(el.tagName) && role !== "break"
+                ? this.trace(el, prev)
+                : null,
+            swim: prev && prev.swim,
+            radius: cornerOf(cs, el),
+            glyphs: boxed ? null : this.letters(el),
+            dx: 0,
+            dy: 0,
+            at: prev ? prev.at : null,
+          };
+        });
+      this.stale = false;
+      this.sig = "";
+    }
+    trace(el, prev) {
+      // a logo takes part with its own shape
+      if (prev && prev.art) return prev.art;
+      const art = { img: el, ok: false },
+        w = Math.ceil(el.clientWidth || el.getBoundingClientRect().width) || 64,
+        h =
+          Math.ceil(el.clientHeight || el.getBoundingClientRect().height) || 64;
+      const done = () => {
+        art.ok = true;
+        this.sig = "";
+        wake();
+      };
+      if (el.tagName === "IMG") {
+        if (el.complete && el.naturalWidth) art.ok = true;
+        else el.addEventListener("load", done, { once: true });
+        return art;
       }
-      s.x += s.dx * dt; s.y += s.dy * dt;
-      s.now = s.amp * Math.pow(Math.sin(Math.PI * s.age), 1.4);
+      const c = el.cloneNode(true),
+        from = [el, ...el.querySelectorAll("*")],
+        to = [c, ...c.querySelectorAll("*")];
+      from.forEach((n, i) => {
+        const s = getComputedStyle(n);
+        for (const p of [
+          "fill",
+          "stroke",
+          "stroke-width",
+          "stroke-linecap",
+          "stroke-linejoin",
+          "fill-rule",
+          "display",
+        ])
+          to[i].style.setProperty(p, s.getPropertyValue(p));
+      });
+      for (const u of c.querySelectorAll("use")) {
+        // an icon from a sprite sheet brings its symbol along
+        const id = (
+            u.getAttribute("href") ||
+            u.getAttribute("xlink:href") ||
+            ""
+          ).slice(1),
+          s =
+            id &&
+            !c.querySelector("#" + CSS.escape(id)) &&
+            document.getElementById(id);
+        if (s)
+          c.appendChild(document.createElementNS(SVG, "defs")).append(
+            s.cloneNode(true),
+          );
+      }
+      c.setAttribute("xmlns", SVG);
+      c.setAttribute("width", w * 3);
+      c.setAttribute("height", h * 3);
+      c.removeAttribute("class");
+      c.style.opacity = "1";
+      art.img = new Image();
+      art.img.onload = done;
+      art.img.src =
+        "data:image/svg+xml," +
+        encodeURIComponent(new XMLSerializer().serializeToString(c));
+      return art;
     }
-    const p = this.ptr, now = performance.now();
-    let want = 0;
-    if (rect && b.P.touch > 0 && now - pointer.when < (pointer.down ? 1e9 : 1400)) {
-      const x = (pointer.x - rect.left) / (rect.width || 1) * b.w, y = (rect.bottom - pointer.y) / (rect.height || 1) * b.h, m = 24;
-      if (x > -m && y > -m && x < b.w + m && y < b.h + m) {
-        const nx = x + b.bleed[3], ny = y + b.bleed[2], k = p.power < .05 ? 1 : 1 - Math.exp(-dt * 16);
-        p.x = lerp(p.x, nx, k); p.y = lerp(p.y, ny, k);
-        want = clamp(.55 + pointer.speed * .5 + (pointer.down ? .35 : 0), 0, 1.25) * b.P.touch;
+    letters(el) {
+      const out = [],
+        o = el.getBoundingClientRect(),
+        k = el.offsetWidth && o.width ? el.offsetWidth / o.width : 1,
+        range = document.createRange(),
+        cx = this.cx;
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node; (node = walk.nextNode()); ) {
+        if (!node.data.trim()) continue;
+        const cs = getComputedStyle(node.parentElement);
+        const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        cx.font = font;
+        if ("fontStretch" in cx)
+          try {
+            cx.fontStretch = stretchName(cs.fontStretch);
+          } catch (e) {
+            /* older browsers */
+          }
+        const m = cx.measureText("H"),
+          up = m.fontBoundingBoxAscent || parseFloat(cs.fontSize) * 0.8,
+          dn = m.fontBoundingBoxDescent || parseFloat(cs.fontSize) * 0.2;
+        const upper = cs.textTransform === "uppercase",
+          lower = cs.textTransform === "lowercase";
+        let i = 0;
+        for (const ch of node.data) {
+          range.setStart(node, i);
+          range.setEnd(node, (i += ch.length));
+          if (!ch.trim()) continue;
+          const r = range.getClientRects()[0];
+          if (!r || !r.width) continue;
+          out.push({
+            ch: upper ? ch.toUpperCase() : lower ? ch.toLowerCase() : ch,
+            font,
+            stretch: cs.fontStretch,
+            x: (r.left - o.left) * k,
+            y: (r.top - o.top) * k + (r.height * k - up - dn) / 2 + up,
+          });
+        }
+      }
+      return out;
+    }
+    update(rect, dt) {
+      // redraw only when something moved
+      if (this.stale) this.collect();
+      const b = this.b,
+        kx = b.w / (rect.width || 1),
+        ky = b.h / (rect.height || 1);
+      let sig = b.W + "," + b.H;
+      for (const it of this.items) {
+        const r = it.el.getBoundingClientRect(),
+          x = (r.left - rect.left) * kx + b.bleed[3],
+          y = (r.top - rect.top) * ky + b.bleed[0];
+        it.dx = it.at && dt ? x - it.at[0] : 0;
+        it.dy = it.at && dt ? y - it.at[1] : 0;
+        it.at = [x, y, r.width * kx, r.height * ky];
+        sig += "|" + it.at.map((v) => v.toFixed(1));
+      }
+      if (sig === this.sig) return;
+      this.sig = sig;
+      this.v++;
+      const fine = this.items.some(
+        (i) => i.role === "etch" || i.role === "fuel" || i.role === "solid",
+      ); // only drawn shapes need sharp edges
+      const k = !fine
+          ? Math.min(0.5, 1024 / Math.max(b.W, b.H))
+          : b.def.gas
+            ? Math.min(1, 1024 / Math.max(b.W, b.H))
+            : Math.min(
+                b.def.metal ? 2 : window.devicePixelRatio || 1,
+                2,
+                2048 / Math.max(b.W, b.H),
+              ),
+        cv = this.cv,
+        cx = this.cx;
+      const w = Math.max(1, Math.round(b.W * k)),
+        h = Math.max(1, Math.round(b.H * k));
+      if (cv.width !== w || cv.height !== h) {
+        cv.width = w;
+        cv.height = h;
+      }
+      cx.setTransform(1, 0, 0, 1, 0, 0);
+      cx.globalCompositeOperation = "source-over";
+      cx.fillStyle = "#000";
+      cx.fillRect(0, 0, w, h);
+      cx.setTransform(w / b.W, 0, 0, h / b.H, 0, 0);
+      cx.globalCompositeOperation = "lighter";
+      let big = 0;
+      for (const it of this.items) {
+        cx.fillStyle =
+          it.role === "solid" && (b.name === "water" || b.def.metal)
+            ? "#f00"
+            : it.role === "float" && b.def.gas
+              ? "#00f"
+              : ROLES[it.role];
+        const [x, y, iw, ih] = it.at;
+        if (it.art) {
+          if (it.art.ok)
+            it.el.classList.toggle(
+              "phlo-shaped",
+              this.stamp(cx, it.art.img, cx.fillStyle, x, y, iw, ih, w / b.W),
+            );
+          continue;
+        }
+        if (it.glyphs)
+          for (const g of it.glyphs) {
+            if (cx.font !== g.font) cx.font = g.font;
+            if ("fontStretch" in cx)
+              try {
+                cx.fontStretch = stretchName(g.stretch);
+              } catch (e) {
+                /* older browsers */
+              }
+            big = Math.max(
+              big,
+              parseFloat(/([\d.]+)px/.exec(g.font)?.[1]) || 0,
+            );
+            cx.fillText(g.ch, x + g.x, y + g.y);
+          }
+        else {
+          cx.beginPath();
+          const pad = it.role === "break" ? 5 : 0,
+            r = Math.min(it.radius + pad, iw / 2 + pad, ih / 2 + pad);
+          if (cx.roundRect)
+            cx.roundRect(
+              x - pad,
+              y - pad,
+              iw + 2 * pad,
+              ih + 2 * pad,
+              Math.max(r, 0),
+            );
+          else cx.rect(x - pad, y - pad, iw + 2 * pad, ih + 2 * pad);
+          const q = it.hollow;
+          if (q && cx.roundRect && iw > 2 * q && ih > 2 * q)
+            cx.roundRect(
+              x + q,
+              y + q,
+              iw - 2 * q,
+              ih - 2 * q,
+              Math.max(Math.min(it.radius, iw / 2, ih / 2) - q, 0),
+            );
+          cx.fill("evenodd");
+        }
+      }
+      this.big = big;
+      this.raw = this.raw || gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.raw);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      filter(gl.LINEAR);
+      // a blurred copy: wide for firebreaks, and in proportion to the type size for etched letters
+      const sw = Math.max(1, Math.round(b.W / 2)),
+        sh = Math.max(1, Math.round(b.H / 2));
+      if (!this.soft || this.soft.w !== sw || this.soft.h !== sh) {
+        drop(this.soft);
+        drop(this.tmp);
+        this.soft = target(sw, sh, "rgba");
+        this.tmp = target(sw, sh, "rgba");
+      }
+      if (use("blur")) {
+        f3(
+          "uSigma",
+          b.name === "water" ? 3.6 : 2,
+          7,
+          b.def.metal ? 4.5 : clamp(big * 0.022, 0.9, 5),
+        );
+        for (let i = 0; i < 2; i++) {
+          f2("uStep", 1 / sw, 0);
+          tex(0, "uPrev", i ? this.soft.tex : this.raw);
+          into(this.tmp);
+          f2("uStep", 0, 1 / sh);
+          tex(0, "uPrev", this.tmp.tex);
+          into(this.soft);
+        }
       }
     }
-    p.power += (want - p.power) * (1 - Math.exp(-dt * (want > p.power ? 9 : 1.7)));
-    if (p.power < .003) p.power = 0;
-    p.r = big * .52;
-    // flares started from script
-    this.flare = null;
-    this.flares = this.flares.filter(f => (f.age += dt) < f.life);
-    for (const f of this.flares) if (!this.flare || f.power > this.flare.power) this.flare = f;
-  }
-}
-
-/* ───────────────────────── 9  Burner ───────────────────────── */
-
-const burners = new Map();                // element to Burner
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
-let quality = 1, paused = false, forced = false;
-
-class Burner {
-  constructor(host, byScript) {
-    this.host = host; this.byScript = byScript; this.void = VOID.test(host.tagName);
-    this.cs = getComputedStyle(host);
-    this.P = {}; this.name = 'none'; this.seen = false; this.w = this.h = 0;
-    this.bleed = [0, 0, 0, 0]; this.bleedText = null; this.palText = null; this.palA = this.palB = null; this.palMix = 0;
-    this.id = Burner.count = (Burner.count || 0) + 1;
-    this.t = 20 + rng(this.id)() * 200;
-    host.classList.add(this.void ? 'phlo-on-void' : 'phlo-on');
-    seen.observe(host); sized.observe(host);
-  }
-
-  leaf() {
-    const c = document.createElement('canvas'); c.setAttribute('aria-hidden', 'true'); c.className = 'phlo-canvas';
-    c.style.cssText = 'position:absolute;margin:0;padding:0;border:0;max-width:none;max-height:none;min-width:0;min-height:0;display:block;pointer-events:none;opacity:0;transition:opacity .45s;';
-    return c;
-  }
-  light() {                               // called the first time there is something to show
-    this.canvas = this.leaf(); this.ctx = this.canvas.getContext('2d'); this.top = null; this.layer = '';
-    this.vit = new Vitals(this.P.seed || this.id);
-    this.mask = null; this.sim = null; this.simName = null; this.drawn = '';
-  }
-
-  seat() {                                // behind the content, in front of it, or part on either side
-    const h = this.host, c = this.canvas, front = this.layer === 'front', over = '2147483647';
-    if (this.void) { if (front) { this.unback(); h.after(c); } else { h.before(c); this.back(); } } else { h.append(c); c.style.zIndex = front ? over : '-1'; }
-    c.classList.toggle('phlo-front', front);
-    if (this.top) this.top.remove(); this.top = null;
-    if (this.layer === 'both') { this.top = this.leaf(); this.topCtx = this.top.getContext('2d'); this.top.style.zIndex = over; this.top.style.opacity = c.style.opacity; h.append(this.top); }
-    this.placed = this.drawn = '';
-  }
-
-  back() {                                // an <input> cannot hold children, so its background moves to a layer below the canvas
-    const cs = this.cs, plain = /^(transparent|rgba\(0, 0, 0, 0\))$/.test(cs.backgroundColor) && cs.backgroundImage === 'none';
-    if (plain || this.under) return;
-    const u = this.under = document.createElement('span');
-    u.className = 'phlo-canvas'; u.setAttribute('aria-hidden', 'true');
-    u.style.cssText = `position:absolute;pointer-events:none;background:${cs.background};border-radius:${cs.borderRadius}`;
-    this.canvas.before(u);
-    this.hadBg = this.host.style.getPropertyValue('background');
-    this.host.style.setProperty('background', 'transparent', 'important');
-  }
-  unback() {
-    if (!this.under) return;
-    this.under.remove(); this.under = null;
-    this.host.style.removeProperty('background'); if (this.hadBg) this.host.style.background = this.hadBg;
-  }
-
-  read(dt) {                              // the element's CSS is the only source of truth
-    const cs = this.cs, get = n => cs.getPropertyValue('--phlo' + n).trim();
-    let name = get('').replace(/^["']|["']$/g, '');
-    if (name === 'inferno' && gl && !gpu.float) name = 'fire';              // the fluid solver needs signed numbers
-    if (!EFFECTS[name]) name = 'none';
-    if (name === 'none') { if (this.name !== 'none') this.douse(); return false; }
-    const w = this.host.offsetWidth || this.w, h = this.host.offsetHeight || this.h;
-    if (w < 2 || h < 2) return false;
-    this.w = w; this.h = h;
-    for (const k in NUMS) {
-      const d = NUMS[k], v = parseFloat(get('-' + k));
-      this.P[k] = v === v ? clamp(v, d[1], d[2]) : d[0];
+    stamp(cx, img, color, x, y, w, h, k) {
+      // the outline of a picture, in one colour
+      const t = this.ink || (this.ink = document.createElement("canvas")),
+        c = t.getContext("2d");
+      t.width = Math.max(1, Math.round(w * k));
+      t.height = Math.max(1, Math.round(h * k));
+      c.drawImage(img, 0, 0, t.width, t.height);
+      c.globalCompositeOperation = "source-in";
+      c.fillStyle = color;
+      c.fillRect(0, 0, t.width, t.height);
+      try {
+        c.getImageData(0, 0, 1, 1);
+      } catch (e) {
+        this.ink = null;
+        return false;
+      } // a picture from another site cannot be read, so it stays as it is
+      cx.drawImage(t, x, y, w, h);
+      return true;
     }
-    this.finish = FINISH[get('-finish')] ?? 0;
-    if (!this.canvas) this.light();
-    const def = this.def = EFFECTS[name];
-    let layer = get('-layer'); if (!/^(front|back|both)$/.test(layer)) layer = def.gas && PICTURE.test(this.host.tagName) ? 'front' : 'back';
-    if (layer === 'both' && (!def.gas || this.void)) layer = def.gas ? 'front' : 'back';
-    if (layer !== this.layer) { this.layer = layer; this.seat(); }
-    if (name !== this.name) { if (this.void && layer !== 'front') this.back(); this.placed = ''; this.tag(name); if (this.mask) this.mask.sig = ''; this.name = name; this.palText = null; this.drawn = ''; }
-
-    const from = get('-from');
-    const f = from in FROM ? FROM[from] : FROM[def.from] ?? 6;
-    if (f !== this.from) { this.from = f; this.host.classList.toggle('phlo-by-text', f === FROM.text); if (this.mask) this.mask.stale = true; else this.look = 0; }
-    this.dir = f === 1 ? [0, -1] : f === 2 ? [1, 0] : f === 3 ? [-1, 0] : [0, 1];
-
-    const bleed = get('-bleed') || '0';
-    if (bleed !== this.bleedText) {
-      this.bleedText = bleed;
-      const v = bleed.split(/\s+/).map(x => Math.max(0, parseFloat(x) || 0));
-      this.bleed = [v[0], v[1] ?? v[0], v[2] ?? v[0], v[3] ?? v[1] ?? v[0]];     // top right bottom left
+    free() {
+      if (gl) {
+        gl.deleteTexture(this.raw);
+        drop(this.soft);
+        drop(this.tmp);
+      }
+      this.raw = this.soft = this.tmp = null;
+      this.sig = "";
     }
-    this.W = w + this.bleed[1] + this.bleed[3]; this.H = h + this.bleed[0] + this.bleed[2];
-    this.radius = cornerOf(cs, this.host);
+  }
+  function ownerOf(el) {
+    let p = el.parentElement;
+    while (p && !p.classList.contains("phlo-on")) p = p.parentElement;
+    return p;
+  }
+  function cornerOf(cs, el) {
+    // corner radius in px, also when it was given in percent
+    const r = cs.borderTopLeftRadius,
+      w = el.offsetWidth || 0,
+      h = el.offsetHeight || 0;
+    return Math.min(
+      (parseFloat(r) || 0) * (/%/.test(r) ? Math.min(w, h) / 100 : 1),
+      w / 2 || 1e4,
+      h / 2 || 1e4,
+    );
+  }
+  function stretchName(v) {
+    // canvas wants a keyword where CSS reports a percentage
+    const p = parseFloat(v);
+    return isNaN(p)
+      ? v
+      : p <= 56
+        ? "ultra-condensed"
+        : p <= 68
+          ? "extra-condensed"
+          : p <= 81
+            ? "condensed"
+            : p <= 93
+              ? "semi-condensed"
+              : p <= 106
+                ? "normal"
+                : p <= 118
+                  ? "semi-expanded"
+                  : p <= 137
+                    ? "expanded"
+                    : p <= 175
+                      ? "extra-expanded"
+                      : "ultra-expanded";
+  }
 
-    let pal = get('-palette').replace(/^["']|["']$/g, '');
-    if (!pal || pal === 'auto') pal = def.palette;
-    if (pal !== this.palText) {           // cross-fade between palettes
-      this.palText = pal;
-      if (this.palA && this.palMix < .5) this.palMix = 0; else if (this.palB) this.palA = this.palB;
-      this.palB = pal; this.palA = this.palA || pal; this.palMix = this.palA === pal ? 1 : 0;
+  /* ───────────────────────── 8  Vitals ───────────────────────── */
+  // What makes an element look alive rather than looped: a slow breath, hotspots that
+  // swell, drift and die somewhere else, now and then a flare, and warmth where it is touched.
+
+  const pointer = { x: -1e4, y: -1e4, speed: 0, when: -1e9, down: false };
+  const point = (e, down) => {
+    const now = performance.now(),
+      dt = Math.max(now - pointer.when, 8);
+    if (now - pointer.when < 300)
+      pointer.speed = lerp(
+        pointer.speed,
+        Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) / dt,
+        0.4,
+      );
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+    pointer.when = now;
+    pointer.type = e.pointerType;
+    if (down !== undefined) pointer.down = down;
+  };
+  addEventListener("pointermove", (e) => point(e), {
+    passive: true,
+    capture: true,
+  });
+  addEventListener("pointerdown", (e) => point(e, true), {
+    passive: true,
+    capture: true,
+  });
+  for (const n of ["pointerup", "pointercancel"])
+    addEventListener(
+      n,
+      (e) => {
+        point(e, false);
+        if (e.pointerType !== "mouse") pointer.when = -1e9;
+      },
+      { passive: true, capture: true },
+    );
+  document.documentElement.addEventListener("pointerleave", () => {
+    pointer.when = -1e9;
+  });
+
+  class Vitals {
+    constructor(seed) {
+      this.r = rng(seed + 7);
+      this.breath = 1;
+      this.t = this.r() * 60;
+      this.spots = [0.1, 0.43, 0.76].map((a) => ({
+        age: a,
+        life: 1,
+        x: 0,
+        y: 0,
+        r: 1,
+        amp: 0,
+        dx: 0,
+        dy: 0,
+        fresh: true,
+      }));
+      this.ptr = { x: 0, y: 0, power: 0 };
+      this.flares = [];
     }
-    if (this.palMix < 1) { this.palMix = Math.min(1, this.palMix + dt * 2.6 + (this.still || paused && !forced ? 1 : 0)); if (this.palMix >= 1) this.palA = this.palB; }
-    this.place();
-    return true;
+    step(b, dt, rect) {
+      const t = (this.t += dt),
+        r = this.r,
+        big = clamp(
+          Math.min(Math.max(b.w, b.h) * 0.3, Math.min(b.w, b.h) * 1.1),
+          26,
+          420,
+        );
+      this.breath =
+        1 +
+        0.085 * Math.sin(t * 0.61) +
+        0.06 * Math.sin(t * 1.13 + 2) +
+        0.035 * Math.sin(t * 2.39 + 4);
+      for (const s of this.spots) {
+        s.age += dt / s.life;
+        if (s.age >= 1 || s.fresh) {
+          s.age = s.fresh ? s.age : 0;
+          s.fresh = false;
+          s.life = 6 + 3.5 * r();
+          s.x = b.bleed[3] + b.w * (0.06 + 0.88 * r());
+          s.y = b.bleed[2] + b.h * (0.1 + 0.8 * r());
+          s.r = big * (0.55 + 0.6 * r());
+          s.amp = r() < 0.22 ? 1.5 : 0.75 + 0.35 * r();
+          const a = r() * 6.283;
+          s.dx = Math.cos(a) * big * 0.07;
+          s.dy = Math.sin(a) * big * 0.05;
+        }
+        s.x += s.dx * dt;
+        s.y += s.dy * dt;
+        s.now = s.amp * Math.pow(Math.sin(Math.PI * s.age), 1.4);
+      }
+      const p = this.ptr,
+        now = performance.now();
+      let want = 0;
+      if (
+        rect &&
+        b.P.touch > 0 &&
+        now - pointer.when < (pointer.down ? 1e9 : 1400)
+      ) {
+        const x = ((pointer.x - rect.left) / (rect.width || 1)) * b.w,
+          y = ((rect.bottom - pointer.y) / (rect.height || 1)) * b.h,
+          m = 24;
+        if (x > -m && y > -m && x < b.w + m && y < b.h + m) {
+          const nx = x + b.bleed[3],
+            ny = y + b.bleed[2],
+            k = p.power < 0.05 ? 1 : 1 - Math.exp(-dt * 16);
+          p.x = lerp(p.x, nx, k);
+          p.y = lerp(p.y, ny, k);
+          want =
+            clamp(
+              0.55 + pointer.speed * 0.5 + (pointer.down ? 0.35 : 0),
+              0,
+              1.25,
+            ) * b.P.touch;
+        }
+      }
+      p.power +=
+        (want - p.power) * (1 - Math.exp(-dt * (want > p.power ? 9 : 1.7)));
+      if (p.power < 0.003) p.power = 0;
+      p.r = big * 0.52;
+      // flares started from script
+      this.flare = null;
+      this.flares = this.flares.filter((f) => (f.age += dt) < f.life);
+      for (const f of this.flares)
+        if (!this.flare || f.power > this.flare.power) this.flare = f;
+    }
   }
 
-  tag(name) {                             // lets CSS know which effect is running: phlo-now-water
-    const c = this.host.classList;
-    if (this.name !== 'none') c.remove('phlo-now-' + this.name);
-    if (name !== 'none') c.add('phlo-now-' + name);
-    this.moor();
+  /* ───────────────────────── 9  Burner ───────────────────────── */
+
+  const burners = new Map(); // element to Burner
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  let quality = 1,
+    paused = false,
+    forced = false;
+
+  class Burner {
+    constructor(host, byScript) {
+      this.host = host;
+      this.byScript = byScript;
+      this.void = VOID.test(host.tagName);
+      this.cs = getComputedStyle(host);
+      this.P = {};
+      this.name = "none";
+      this.seen = false;
+      this.w = this.h = 0;
+      this.bleed = [0, 0, 0, 0];
+      this.bleedText = null;
+      this.palText = null;
+      this.palA = this.palB = null;
+      this.palMix = 0;
+      this.id = Burner.count = (Burner.count || 0) + 1;
+      this.t = 20 + rng(this.id)() * 200;
+      host.classList.add(this.void ? "phlo-on-void" : "phlo-on");
+      seen.observe(host);
+      sized.observe(host);
+    }
+
+    leaf() {
+      const c = document.createElement("canvas");
+      c.setAttribute("aria-hidden", "true");
+      c.className = "phlo-canvas";
+      c.style.cssText =
+        "position:absolute;margin:0;padding:0;border:0;max-width:none;max-height:none;min-width:0;min-height:0;display:block;pointer-events:none;opacity:0;transition:opacity .45s;";
+      return c;
+    }
+    light() {
+      // called the first time there is something to show
+      this.canvas = this.leaf();
+      this.ctx = this.canvas.getContext("2d");
+      this.top = null;
+      this.layer = "";
+      this.vit = new Vitals(this.P.seed || this.id);
+      this.mask = null;
+      this.sim = null;
+      this.simName = null;
+      this.drawn = "";
+    }
+
+    seat() {
+      // behind the content, in front of it, or part on either side
+      const h = this.host,
+        c = this.canvas,
+        front = this.layer === "front",
+        over = "2147483647";
+      if (this.void) {
+        if (front) {
+          this.unback();
+          h.after(c);
+        } else {
+          h.before(c);
+          this.back();
+        }
+      } else {
+        h.append(c);
+        c.style.zIndex = front ? over : "-1";
+      }
+      c.classList.toggle("phlo-front", front);
+      if (this.top) this.top.remove();
+      this.top = null;
+      if (this.layer === "both") {
+        this.top = this.leaf();
+        this.topCtx = this.top.getContext("2d");
+        this.top.style.zIndex = over;
+        this.top.style.opacity = c.style.opacity;
+        h.append(this.top);
+      }
+      this.placed = this.drawn = "";
+    }
+
+    back() {
+      // an <input> cannot hold children, so its background moves to a layer below the canvas
+      const cs = this.cs,
+        plain =
+          /^(transparent|rgba\(0, 0, 0, 0\))$/.test(cs.backgroundColor) &&
+          cs.backgroundImage === "none";
+      if (plain || this.under) return;
+      const u = (this.under = document.createElement("span"));
+      u.className = "phlo-canvas";
+      u.setAttribute("aria-hidden", "true");
+      u.style.cssText = `position:absolute;pointer-events:none;background:${cs.background};border-radius:${cs.borderRadius}`;
+      this.canvas.before(u);
+      this.hadBg = this.host.style.getPropertyValue("background");
+      this.host.style.setProperty("background", "transparent", "important");
+    }
+    unback() {
+      if (!this.under) return;
+      this.under.remove();
+      this.under = null;
+      this.host.style.removeProperty("background");
+      if (this.hadBg) this.host.style.background = this.hadBg;
+    }
+
+    read(dt) {
+      // the element's CSS is the only source of truth
+      const cs = this.cs,
+        get = (n) => cs.getPropertyValue("--phlo" + n).trim();
+      let name = get("").replace(/^["']|["']$/g, "");
+      if (name === "inferno" && gl && !gpu.float) name = "fire"; // the fluid solver needs signed numbers
+      if (!EFFECTS[name]) name = "none";
+      if (name === "none") {
+        if (this.name !== "none") this.douse();
+        return false;
+      }
+      const w = this.host.offsetWidth || this.w,
+        h = this.host.offsetHeight || this.h;
+      if (w < 2 || h < 2) return false;
+      this.w = w;
+      this.h = h;
+      for (const k in NUMS) {
+        const d = NUMS[k],
+          v = parseFloat(get("-" + k));
+        this.P[k] = v === v ? clamp(v, d[1], d[2]) : d[0];
+      }
+      this.finish = FINISH[get("-finish")] ?? 0;
+      if (!this.canvas) this.light();
+      const def = (this.def = EFFECTS[name]);
+      let layer = get("-layer");
+      if (!/^(front|back|both)$/.test(layer))
+        layer = def.gas && PICTURE.test(this.host.tagName) ? "front" : "back";
+      if (layer === "both" && (!def.gas || this.void))
+        layer = def.gas ? "front" : "back";
+      if (layer !== this.layer) {
+        this.layer = layer;
+        this.seat();
+      }
+      if (name !== this.name) {
+        if (this.void && layer !== "front") this.back();
+        this.placed = "";
+        this.tag(name);
+        if (this.mask) this.mask.sig = "";
+        this.name = name;
+        this.palText = null;
+        this.drawn = "";
+      }
+
+      const from = get("-from");
+      const f = from in FROM ? FROM[from] : (FROM[def.from] ?? 6);
+      if (f !== this.from) {
+        this.from = f;
+        this.host.classList.toggle("phlo-by-text", f === FROM.text);
+        if (this.mask) this.mask.stale = true;
+        else this.look = 0;
+      }
+      this.dir =
+        f === 1 ? [0, -1] : f === 2 ? [1, 0] : f === 3 ? [-1, 0] : [0, 1];
+
+      const bleed = get("-bleed") || "0";
+      if (bleed !== this.bleedText) {
+        this.bleedText = bleed;
+        const v = bleed
+          .split(/\s+/)
+          .map((x) => Math.max(0, parseFloat(x) || 0));
+        this.bleed = [v[0], v[1] ?? v[0], v[2] ?? v[0], v[3] ?? v[1] ?? v[0]]; // top right bottom left
+      }
+      this.W = w + this.bleed[1] + this.bleed[3];
+      this.H = h + this.bleed[0] + this.bleed[2];
+      this.radius = cornerOf(cs, this.host);
+
+      let pal = get("-palette").replace(/^["']|["']$/g, "");
+      if (!pal || pal === "auto") pal = def.palette;
+      if (pal !== this.palText) {
+        // cross-fade between palettes
+        this.palText = pal;
+        if (this.palA && this.palMix < 0.5) this.palMix = 0;
+        else if (this.palB) this.palA = this.palB;
+        this.palB = pal;
+        this.palA = this.palA || pal;
+        this.palMix = this.palA === pal ? 1 : 0;
+      }
+      if (this.palMix < 1) {
+        this.palMix = Math.min(
+          1,
+          this.palMix + dt * 2.6 + (this.still || (paused && !forced) ? 1 : 0),
+        );
+        if (this.palMix >= 1) this.palA = this.palB;
+      }
+      this.place();
+      return true;
+    }
+
+    tag(name) {
+      // lets CSS know which effect is running: phlo-now-water
+      const c = this.host.classList;
+      if (this.name !== "none") c.remove("phlo-now-" + this.name);
+      if (name !== "none") c.add("phlo-now-" + name);
+      this.moor();
+    }
+
+    moor() {
+      // children that floated about go back to their places
+      if (this.mask)
+        for (const i of this.mask.items)
+          if (i.swim) {
+            i.swim = null;
+            for (const p of ["translate", "rotate", "scale"])
+              i.el.style.removeProperty(p);
+          }
+    }
+
+    place() {
+      const h = this.host,
+        [t, r, b, l] = this.bleed,
+        P = this.P;
+      const bw = h.offsetWidth - h.clientWidth,
+        bh = h.offsetHeight - h.clientHeight;
+      const key = [
+        t,
+        r,
+        b,
+        l,
+        h.clientLeft,
+        h.clientTop,
+        bw,
+        bh,
+        this.void ? [h.offsetLeft, h.offsetTop, this.w, this.h] : 0,
+        P.pixel > 1,
+      ].join();
+      if (key === this.placed) return;
+      this.placed = key;
+      for (const { style: s } of this.top
+        ? [this.canvas, this.top]
+        : [this.canvas]) {
+        if (this.void) {
+          s.left = h.offsetLeft - l + "px";
+          s.top = h.offsetTop - t + "px";
+          s.width = this.W + "px";
+          s.height = this.H + "px";
+          if (this.under)
+            Object.assign(this.under.style, {
+              left: h.offsetLeft + "px",
+              top: h.offsetTop + "px",
+              width: this.w + "px",
+              height: this.h + "px",
+            });
+        } else {
+          s.left = -(h.clientLeft + l) + "px";
+          s.top = -(h.clientTop + t) + "px";
+          s.width = `calc(100% + ${bw + l + r}px)`;
+          s.height = `calc(100% + ${bh + t + b}px)`;
+        }
+        s.borderRadius =
+          t + r + b + l ? "0" : this.void ? this.cs.borderRadius : "inherit";
+        s.imageRendering = P.pixel > 1 ? "pixelated" : "auto";
+      }
+    }
+
+    size() {
+      // rendered size of this element
+      const P = this.P,
+        etched =
+          this.mask &&
+          !this.def.gas &&
+          this.mask.items.some((i) => i.role === "etch" || i.role === "solid");
+      const dpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr);
+      let q = lerp(1, quality, clamp((this.W * this.H) / 170000, 0.15, 1)); // small elements keep their detail: they cost little
+      if (this.def.metal)
+        q =
+          this.rest || this.still || paused
+            ? Math.max(q, 1)
+            : Math.max(q, 0.55); // gold is only drawn once when nothing moves, so it can be sharp
+      let d =
+        P.pixel > 1
+          ? 1 / P.pixel
+          : dpr * (etched ? 1 : this.def.res) * q * P.resolution;
+      d = Math.min(
+        d,
+        Math.sqrt(cfg.maxPixels / (this.W * this.H)),
+        4000 / this.W,
+        4000 / this.H,
+      );
+      this.pw = Math.max(1, Math.round(this.W * d));
+      this.ph = Math.max(1, Math.round(this.H * d));
+    }
+
+    prepare(dt) {
+      // everything before drawing: time, touch, masks, simulation
+      const still = (this.still = calm.matches),
+        hold = still || (paused && !forced);
+      if (hold) dt = 0;
+      const P = this.P,
+        wantsMask =
+          this.from === FROM.text ||
+          ((this.look = (this.look || 0) - 1) < 0 &&
+            ((this.look = 90),
+            (this.roles =
+              !!this.host.querySelector(ROLE_CSS) ||
+              (!!this.def.metal && this.host.matches(ROLE_CSS))),
+            this.roles)) ||
+          this.roles;
+      const needRect =
+        wantsMask ||
+        this.def.metal ||
+        (!hold && performance.now() - pointer.when < 1600) ||
+        this.vit.ptr.power > 0;
+      const rect = (this.rect = needRect
+        ? this.host.getBoundingClientRect()
+        : null);
+      if (still) this.t = 42 + (P.seed % 97);
+      else if (!hold) {
+        this.t += dt * P.speed;
+        if (this.t > 9000) this.t -= 8000;
+        this.vit.step(this, dt, rect);
+      }
+      if (wantsMask) {
+        this.mask = this.mask || new Mask(this);
+        this.mask.update(rect, dt);
+      } else if (this.mask) {
+        this.mask.free();
+        this.mask = null;
+      }
+      this.size();
+      if (hold) {
+        // draw once, then only when something about the element changes
+        const sig = [
+          this.name,
+          this.layer,
+          this.pw,
+          this.ph,
+          this.palText,
+          this.finish,
+          this.from,
+          this.radius,
+          this.bleedText,
+          this.mask && this.mask.v,
+          this.def.metal && this.cs.borderLeftStyle + this.host.clientLeft,
+          ...Object.values(P),
+        ].join();
+        if (sig === this.drawn) return false;
+        this.nextDrawn = sig;
+      }
+      if ((this.def.gas || this.def.metal) && !gpu.float) {
+        this.fallback();
+        return false;
+      } // the fluid solver needs signed numbers
+      const sim = this.def.sim;
+      if (sim !== this.simName) {
+        if (this.sim) this.sim.free();
+        this.sim = sim ? new SIMS[sim]() : null;
+        this.simName = sim;
+      }
+      if (this.sim) {
+        if (still) this.sim.warm = true;
+        if (!this.sim.step(this, dt * Math.min(P.speed, 3))) {
+          if (hold && this.def.metal && this.lit) {
+            this.drawn = this.nextDrawn;
+            this.nextDrawn = "";
+          }
+          return false;
+        }
+      }
+      return !!use(this.def.same || this.name);
+    }
+
+    uniforms(t) {
+      // the inputs every shader shares
+      const P = this.P,
+        v = this.vit,
+        still = this.still;
+      f2("uSize", this.W, this.H);
+      f4("uBox", this.bleed[3], this.bleed[2], this.w, this.h);
+      f1("uPx", this.W / this.pw);
+      f1("uRadius", this.radius);
+      f1("uT", t);
+      f1("uHeat", P.heat);
+      f1("uScale", P.scale);
+      f1("uSpread", P.spread);
+      f1("uGlass", P.glass);
+      f1("uFill", P.fill);
+      f1("uCalm", P.calm);
+      f1("uSeed", P.seed);
+      f1("uColors", P.colors);
+      f1("uSparks", P.sparks);
+      f1("uPixel", P.pixel);
+      f1("uBreath", still ? 1 : v.breath);
+      i1("uFrom", this.from);
+      const l = at("uHot[0]");
+      if (l) {
+        const a = Burner.hot || (Burner.hot = new Float32Array(16));
+        v.spots.forEach((s, i) => {
+          a[i * 4] = s.x;
+          a[i * 4 + 1] = s.y;
+          a[i * 4 + 2] = s.r;
+          a[i * 4 + 3] = still ? 0.6 : s.now || 0;
+        });
+        const f = v.flare,
+          k = f
+            ? Math.sin(Math.PI * Math.pow(f.age / f.life, 0.45)) * f.power
+            : 0;
+        a[12] = f ? f.x * this.w + this.bleed[3] : 0;
+        a[13] = f ? (1 - f.y) * this.h + this.bleed[2] : 0;
+        a[14] = f ? f.r : 1;
+        a[15] = k;
+        gl.uniform4fv(l, a);
+      }
+      f4("uPtr", v.ptr.x, v.ptr.y, v.ptr.r || 1, v.ptr.power);
+      tex(0, "uPal", gpu.pal);
+      f3("uRow", rowFor(this.palA), rowFor(this.palB), this.palMix);
+      const m = this.mask && this.mask.raw && this.mask.soft;
+      tex(1, "uMask", m ? this.mask.raw : gpu.none);
+      tex(2, "uSoft", m ? this.mask.soft.tex : gpu.none);
+      f1("uHasMask", m ? 1 : 0);
+    }
+
+    draw(x, y, i) {
+      // i: 1 for the canvas in front, when there are two
+      const layer = this.top ? i + 1 : 0;
+      use(this.def.same || this.name);
+      this.uniforms(this.t);
+      f1("uLayer", layer);
+      if (this.sim) this.sim.bind(this);
+      into(null, x, y, this.pw, this.ph);
+      if (this.sim && this.sim.over) this.sim.over(this, x, y, layer);
+    }
+
+    show(x, y, sheetH, i) {
+      // copy from the shared canvas to this element's own
+      const c = i ? this.top : this.canvas,
+        ctx = i ? this.topCtx : this.ctx,
+        w = this.pw,
+        h = this.ph;
+      if (c.width !== w || c.height !== h) {
+        c.width = w;
+        c.height = h;
+      }
+      ctx.globalCompositeOperation = "copy";
+      ctx.drawImage(gpu.canvas, x, sheetH - y - h, w, h, 0, 0, w, h);
+      if (i) c.style.opacity = "1";
+      if (this.nextDrawn) {
+        this.drawn = this.nextDrawn;
+        this.nextDrawn = "";
+      }
+      if (!this.lit) {
+        this.lit = true;
+        c.style.opacity = "1";
+        this.host.classList.add("phlo-live");
+      }
+    }
+
+    fallback() {
+      // no WebGL: a still picture in the right colours
+      const c = this.canvas,
+        x = this.ctx,
+        w = this.w,
+        h = this.h,
+        f = this.from,
+        fill = clamp(this.P.fill, 0, 1),
+        sea = this.name === "water",
+        tide = sea && fill < 0.999,
+        gas = this.def.gas,
+        metal = this.def.metal;
+      if (((gas || metal) && f === 7) || (gas && this.layer === "front")) {
+        c.style.opacity = "0";
+        return;
+      } // never cover content that nobody could wipe clear, and leave gold letters in their own colour
+      const key = [this.name, this.palText, this.W, this.H, f, fill].join();
+      if (key === this.drawn) return;
+      this.drawn = key;
+      c.width = Math.max(1, Math.round(this.W / 2));
+      c.height = Math.max(1, Math.round(this.H / 2));
+      x.scale(0.5, 0.5);
+      x.translate(this.bleed[3], this.bleed[0]);
+      const p = ramp(this.palText),
+        col = (i, a = 1) =>
+          `rgba(${p[i * 4]},${p[i * 4 + 1]},${p[i * 4 + 2]},${a})`,
+        reach = tide || (gas === 2 && f < 6) ? fill : 1;
+      const g = x.createLinearGradient(
+        ...(metal
+          ? [0, 0, Math.min(w, h) * 0.35, h]
+          : f === 1
+            ? [0, 0, 0, h]
+            : f === 2 || (tide && f > 3)
+              ? [0, 0, w, 0]
+              : f === 3
+                ? [w, 0, 0, 0]
+                : [0, h, 0, 0]),
+      );
+      const stops = metal
+        ? [
+            [0, 178],
+            [0.22, 208],
+            [0.4, 160],
+            [0.52, 128],
+            [0.62, 172],
+            [1, 112],
+          ]
+        : gas === 2
+          ? f === 6
+            ? [
+                [0, 90, 0.8],
+                [1, 150, 0.8],
+              ]
+            : [
+                [0, 80, 0.9],
+                [0.6, 120, 0.7],
+                [1, 170, 0],
+              ]
+          : gas
+            ? [
+                [0, 120, 0.8],
+                [0.4, 150, 0.4],
+                [1, 190, 0],
+              ]
+            : tide
+              ? [
+                  [0, 45],
+                  [0.6, 100],
+                  [0.93, 160],
+                  [0.96, 222],
+                  [1, 222],
+                ]
+              : sea
+                ? [
+                    [0, 45],
+                    [1, 160],
+                  ]
+                : [
+                    [0, 200],
+                    [0.35, 130],
+                    [0.75, 60],
+                    [1, 10],
+                  ];
+      for (const [at, i, a] of stops) g.addColorStop(at * reach, col(i, a));
+      x.beginPath();
+      if (x.roundRect)
+        x.roundRect(0, 0, w, h, Math.min(this.radius, w / 2, h / 2));
+      else x.rect(0, 0, w, h);
+      x.clip();
+      x.fillStyle = g;
+      if (!tide) x.fillRect(0, 0, gas === 2 ? w : w * fill, h);
+      else if (f < 2) x.fillRect(0, f ? 0 : h * (1 - fill), w, h * fill);
+      else x.fillRect(f === 3 ? w * (1 - fill) : 0, 0, w * fill, h);
+      c.style.opacity = "1";
+    }
+
+    forget() {
+      this.sim = null;
+      this.simName = null;
+      this.drawn = "";
+      if (this.mask) {
+        this.mask.raw = this.mask.soft = this.mask.tmp = null;
+        this.mask.sig = "";
+      }
+    }
+
+    douse() {
+      // --phlo went back to none
+      this.tag("none");
+      this.name = "none";
+      this.host.classList.remove("phlo-live");
+      this.lit = false;
+      if (this.canvas) this.canvas.style.opacity = "0";
+      if (this.top) this.top.style.opacity = "0";
+      this.unback();
+      if (this.sim) {
+        this.sim.free();
+        this.sim = null;
+        this.simName = null;
+      }
+    }
+
+    destroy() {
+      seen.unobserve(this.host);
+      sized.unobserve(this.host);
+      burners.delete(this.host);
+      this.tag("none");
+      if (this.sim) this.sim.free();
+      if (this.mask) this.mask.free();
+      if (this.canvas) this.canvas.remove();
+      if (this.top) this.top.remove();
+      this.unback();
+      this.host.classList.remove(
+        "phlo-on",
+        "phlo-on-void",
+        "phlo-live",
+        "phlo-by-text",
+      );
+    }
   }
 
-  moor() {                                // children that floated about go back to their places
-    if (this.mask) for (const i of this.mask.items) if (i.swim) { i.swim = null; for (const p of ['translate', 'rotate', 'scale']) i.el.style.removeProperty(p); }
+  /* ───────────────────────── 10  Loop ───────────────────────── */
+
+  const seen = new IntersectionObserver(
+    (list) => {
+      for (const e of list) {
+        const b = burners.get(e.target);
+        if (b) b.seen = e.isIntersecting;
+      }
+      wake();
+    },
+    { rootMargin: "48px" },
+  );
+  const sized = new ResizeObserver((list) => {
+    for (const e of list) {
+      const b = burners.get(e.target);
+      if (b) {
+        b.w = e.target.offsetWidth;
+        b.h = e.target.offsetHeight;
+        if (b.mask) b.mask.stale = true;
+      }
+    }
+    wake();
+  });
+
+  let raf = 0,
+    last = 0;
+  function wake() {
+    if (!raf && burners.size) {
+      last = 0;
+      raf = requestAnimationFrame(frame);
+    }
   }
 
-  place() {
-    const h = this.host, [t, r, b, l] = this.bleed, P = this.P;
-    const bw = h.offsetWidth - h.clientWidth, bh = h.offsetHeight - h.clientHeight;
-    const key = [t, r, b, l, h.clientLeft, h.clientTop, bw, bh, this.void ? [h.offsetLeft, h.offsetTop, this.w, this.h] : 0, P.pixel > 1].join();
-    if (key === this.placed) return;
-    this.placed = key;
-    for (const { style: s } of this.top ? [this.canvas, this.top] : [this.canvas]) {
-    if (this.void) {
-      s.left = h.offsetLeft - l + 'px'; s.top = h.offsetTop - t + 'px'; s.width = this.W + 'px'; s.height = this.H + 'px';
-      if (this.under) Object.assign(this.under.style, { left: h.offsetLeft + 'px', top: h.offsetTop + 'px', width: this.w + 'px', height: this.h + 'px' });
+  function frame(now) {
+    raf = 0;
+    const dt = last ? (now - last) / 1000 : 1 / 60;
+    last = now;
+    const busy = render(Math.min(dt, 0.1));
+    if (!paused) govern(dt * 1000);
+    if (busy) raf = requestAnimationFrame(frame);
+  }
+
+  function render(dt) {
+    const live = [];
+    let any = false;
+    for (const b of burners.values())
+      if (b.seen) {
+        any = true;
+        if (b.read(dt)) live.push(b);
+      }
+    if (!live.length) return any;
+    if (!boot()) {
+      if (gpu.failed) for (const b of live) b.fallback();
+      return any;
+    }
+    const todo = [];
+    for (const b of live)
+      if (b.prepare(dt)) {
+        todo.push([b, 0]);
+        if (b.top) todo.push([b, 1]);
+      }
+    todo.sort((a, b) => b[0].ph - a[0].ph);
+    // pack everything onto shared sheets, so each frame needs as few GPU round trips as possible
+    let i = 0,
+      most = 0;
+    while (i < todo.length) {
+      const width = Math.min(
+        4096,
+        Math.max(...todo.slice(i).map(([b]) => b.pw)),
+      );
+      let x = 0,
+        y = 0,
+        row = 0;
+      const sheet = [];
+      for (; i < todo.length; i++) {
+        const [b, n] = todo[i];
+        if (x + b.pw > width) {
+          x = 0;
+          y += row;
+          row = 0;
+        }
+        if (y + b.ph > 4096 && sheet.length) break;
+        sheet.push([b, x, y, n]);
+        x += b.pw;
+        row = Math.max(row, b.ph);
+      }
+      const c = gpu.canvas,
+        needH = y + row;
+      most = Math.max(most, width * needH);
+      if (c.width < width || c.height < needH) {
+        c.width = Math.max(c.width, Math.ceil(width / 128) * 128);
+        c.height = Math.max(c.height, Math.ceil(needH / 128) * 128);
+      }
+      for (const [b, bx, by, n] of sheet) b.draw(bx, by, n);
+      for (const [b, bx, by, n] of sheet) b.show(bx, by, c.height, n);
+    }
+    if (todo.length) {
+      // give memory back once the big elements have scrolled away
+      const c = gpu.canvas;
+      gpu.spare = most < c.width * c.height * 0.3 ? (gpu.spare || 0) + 1 : 0;
+      if (gpu.spare > 150) {
+        c.width = c.height = 256;
+        gpu.spare = 0;
+      }
+    }
+    return any;
+  }
+
+  // Keeps the frame rate by trading resolution, and remembers what was too much.
+  const gov = {
+    avg: 16,
+    fast: 100,
+    slowFor: 0,
+    okFor: 0,
+    stall: 0,
+    ceiling: 1,
+  };
+  function govern(ms) {
+    if (cfg.quality !== "auto") {
+      quality = clamp(+cfg.quality || 1, 0.25, 1.5);
+      return;
+    }
+    if (calm.matches) return;
+    if (ms > 250) {
+      if (++gov.stall < 3) return;
+      ms = 250;
+    } else gov.stall = 0; // one long pause is not a slow device, three are
+    gov.fast = Math.min(gov.fast + 0.01, Math.max(ms, 6));
+    gov.avg = lerp(gov.avg, ms, 0.06);
+    if (gov.avg > Math.max(gov.fast * 1.5, 19.5)) {
+      gov.slowFor++;
+      gov.okFor = 0;
     } else {
-      s.left = -(h.clientLeft + l) + 'px'; s.top = -(h.clientTop + t) + 'px';
-      s.width = `calc(100% + ${bw + l + r}px)`; s.height = `calc(100% + ${bh + t + b}px)`;
+      gov.okFor++;
+      gov.slowFor = 0;
     }
-    s.borderRadius = t + r + b + l ? '0' : this.void ? this.cs.borderRadius : 'inherit';
-    s.imageRendering = P.pixel > 1 ? 'pixelated' : 'auto';
+    if (gov.slowFor * ms > 700 && gov.slowFor > 5 && quality > 0.4) {
+      gov.ceiling = quality * 0.93;
+      quality = Math.max(0.4, quality * 0.84);
+      gov.slowFor = 0;
+      gov.avg = gov.fast;
+    } else if (gov.okFor > 420 && quality < gov.ceiling - 0.02) {
+      quality = Math.min(gov.ceiling, quality * 1.06);
+      gov.okFor = 0;
     }
   }
 
-  size() {                                // rendered size of this element
-    const P = this.P, etched = this.mask && !this.def.gas && this.mask.items.some(i => i.role === 'etch' || i.role === 'solid');
-    const dpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr);
-    let q = lerp(1, quality, clamp(this.W * this.H / 170000, .15, 1));      // small elements keep their detail: they cost little
-    if (this.def.metal) q = this.rest || this.still || paused ? Math.max(q, 1) : Math.max(q, .55);      // gold is only drawn once when nothing moves, so it can be sharp
-    let d = P.pixel > 1 ? 1 / P.pixel : dpr * (etched ? 1 : this.def.res) * q * P.resolution;
-    d = Math.min(d, Math.sqrt(cfg.maxPixels / (this.W * this.H)), 4000 / this.W, 4000 / this.H);
-    this.pw = Math.max(1, Math.round(this.W * d)); this.ph = Math.max(1, Math.round(this.H * d));
-  }
+  calm.addEventListener("change", () => {
+    for (const b of burners.values()) b.drawn = "";
+    wake();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) wake();
+  });
 
-  prepare(dt) {                           // everything before drawing: time, touch, masks, simulation
-    const still = this.still = calm.matches, hold = still || paused && !forced;
-    if (hold) dt = 0;
-    const P = this.P, wantsMask = this.from === FROM.text || (this.look = (this.look || 0) - 1) < 0 && (this.look = 90, this.roles = !!this.host.querySelector(ROLE_CSS) || !!this.def.metal && this.host.matches(ROLE_CSS), this.roles) || this.roles;
-    const needRect = wantsMask || this.def.metal || (!hold && performance.now() - pointer.when < 1600) || this.vit.ptr.power > 0;
-    const rect = this.rect = needRect ? this.host.getBoundingClientRect() : null;
-    if (still) this.t = 42 + (P.seed % 97);
-    else if (!hold) { this.t += dt * P.speed; if (this.t > 9000) this.t -= 8000; this.vit.step(this, dt, rect); }
-    if (wantsMask) { this.mask = this.mask || new Mask(this); this.mask.update(rect, dt); }
-    else if (this.mask) { this.mask.free(); this.mask = null; }
-    this.size();
-    if (hold) {                           // draw once, then only when something about the element changes
-      const sig = [this.name, this.layer, this.pw, this.ph, this.palText, this.finish, this.from, this.radius, this.bleedText, this.mask && this.mask.v, this.def.metal && this.cs.borderLeftStyle + this.host.clientLeft, ...Object.values(P)].join();
-      if (sig === this.drawn) return false;
-      this.nextDrawn = sig;
+  /* ───────────────────────── 11  Finding elements ───────────────────────── */
+  // Three ways in, all ending at the same CSS property:
+  //   class="phlo-fire"      data-phlo="fire"      #navbar { --phlo: fire }      (or the same in a style attribute)
+  // For the third, the kit reads the page's style sheets and collects every selector that sets --phlo.
+
+  const found = new Set();
+  const STATES =
+    /:(?:hover|active|focus-within|focus-visible|focus|checked|target|open|disabled|enabled|invalid|valid|placeholder-shown|popover-open|indeterminate)(?![\w-])/g;
+
+  function gather(rules, parent) {
+    for (const r of rules) {
+      if (r.selectorText !== undefined) {
+        const sel = parent
+          ? splitTop(r.selectorText)
+              .map((s) =>
+                s.includes("&")
+                  ? s.replace(/&/g, `:is(${parent})`)
+                  : `:is(${parent}) ${s}`,
+              )
+              .join()
+          : r.selectorText;
+        if (r.style && r.style.getPropertyValue("--phlo").trim())
+          for (const s of splitTop(sel))
+            if (!s.includes("::")) found.add(s.replace(STATES, "") || "*");
+        if (r.cssRules && r.cssRules.length) gather(r.cssRules, sel);
+      } else if (r.cssRules) gather(r.cssRules, parent);
+      else if (r.styleSheet) readSheet(r.styleSheet);
     }
-    if ((this.def.gas || this.def.metal) && !gpu.float) { this.fallback(); return false; }      // the fluid solver needs signed numbers
-    const sim = this.def.sim;
-    if (sim !== this.simName) { if (this.sim) this.sim.free(); this.sim = sim ? new SIMS[sim]() : null; this.simName = sim; }
-    if (this.sim) { if (still) this.sim.warm = true; if (!this.sim.step(this, dt * Math.min(P.speed, 3))) { if (hold && this.def.metal && this.lit) { this.drawn = this.nextDrawn; this.nextDrawn = ''; } return false; } }
-    return !!use(this.def.same || this.name);
   }
-
-  uniforms(t) {                           // the inputs every shader shares
-    const P = this.P, v = this.vit, still = this.still;
-    f2('uSize', this.W, this.H); f4('uBox', this.bleed[3], this.bleed[2], this.w, this.h);
-    f1('uPx', this.W / this.pw); f1('uRadius', this.radius); f1('uT', t);
-    f1('uHeat', P.heat); f1('uScale', P.scale); f1('uSpread', P.spread); f1('uGlass', P.glass); f1('uFill', P.fill);
-    f1('uCalm', P.calm); f1('uSeed', P.seed); f1('uColors', P.colors); f1('uSparks', P.sparks); f1('uPixel', P.pixel);
-    f1('uBreath', still ? 1 : v.breath); i1('uFrom', this.from);
-    const l = at('uHot[0]');
-    if (l) {
-      const a = Burner.hot || (Burner.hot = new Float32Array(16));
-      v.spots.forEach((s, i) => { a[i * 4] = s.x; a[i * 4 + 1] = s.y; a[i * 4 + 2] = s.r; a[i * 4 + 3] = still ? .6 : s.now || 0; });
-      const f = v.flare, k = f ? Math.sin(Math.PI * Math.pow(f.age / f.life, .45)) * f.power : 0;
-      a[12] = f ? f.x * this.w + this.bleed[3] : 0; a[13] = f ? (1 - f.y) * this.h + this.bleed[2] : 0; a[14] = f ? f.r : 1; a[15] = k;
-      gl.uniform4fv(l, a);
+  function readSheet(s) {
+    try {
+      gather(s.cssRules);
+    } catch (e) {
+      /* a style sheet from another site cannot be read: use a class there */
     }
-    f4('uPtr', v.ptr.x, v.ptr.y, v.ptr.r || 1, v.ptr.power);
-    tex(0, 'uPal', gpu.pal); f3('uRow', rowFor(this.palA), rowFor(this.palB), this.palMix);
-    const m = this.mask && this.mask.raw && this.mask.soft;
-    tex(1, 'uMask', m ? this.mask.raw : gpu.none); tex(2, 'uSoft', m ? this.mask.soft.tex : gpu.none); f1('uHasMask', m ? 1 : 0);
   }
 
-  draw(x, y, i) {                         // i: 1 for the canvas in front, when there are two
-    const layer = this.top ? i + 1 : 0;
-    use(this.def.same || this.name);
-    this.uniforms(this.t); f1('uLayer', layer);
-    if (this.sim) this.sim.bind(this);
-    into(null, x, y, this.pw, this.ph);
-    if (this.sim && this.sim.over) this.sim.over(this, x, y, layer);
-  }
-
-  show(x, y, sheetH, i) {                 // copy from the shared canvas to this element's own
-    const c = i ? this.top : this.canvas, ctx = i ? this.topCtx : this.ctx, w = this.pw, h = this.ph;
-    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-    ctx.globalCompositeOperation = 'copy';
-    ctx.drawImage(gpu.canvas, x, sheetH - y - h, w, h, 0, 0, w, h);
-    if (i) c.style.opacity = '1';
-    if (this.nextDrawn) { this.drawn = this.nextDrawn; this.nextDrawn = ''; }
-    if (!this.lit) { this.lit = true; c.style.opacity = '1'; this.host.classList.add('phlo-live'); }
-  }
-
-  fallback() {                            // no WebGL: a still picture in the right colours
-    const c = this.canvas, x = this.ctx, w = this.w, h = this.h, f = this.from, fill = clamp(this.P.fill, 0, 1), sea = this.name === 'water', tide = sea && fill < .999, gas = this.def.gas, metal = this.def.metal;
-    if ((gas || metal) && f === 7 || gas && this.layer === 'front') { c.style.opacity = '0'; return; }      // never cover content that nobody could wipe clear, and leave gold letters in their own colour
-    const key = [this.name, this.palText, this.W, this.H, f, fill].join();
-    if (key === this.drawn) return; this.drawn = key;
-    c.width = Math.max(1, Math.round(this.W / 2)); c.height = Math.max(1, Math.round(this.H / 2));
-    x.scale(.5, .5); x.translate(this.bleed[3], this.bleed[0]);
-    const p = ramp(this.palText), col = (i, a = 1) => `rgba(${p[i * 4]},${p[i * 4 + 1]},${p[i * 4 + 2]},${a})`, reach = tide || gas === 2 && f < 6 ? fill : 1;
-    const g = x.createLinearGradient(...(metal ? [0, 0, Math.min(w, h) * .35, h] : f === 1 ? [0, 0, 0, h] : f === 2 || tide && f > 3 ? [0, 0, w, 0] : f === 3 ? [w, 0, 0, 0] : [0, h, 0, 0]));
-    const stops = metal ? [[0, 178], [.22, 208], [.40, 160], [.52, 128], [.62, 172], [1, 112]] : gas === 2 ? f === 6 ? [[0, 90, .8], [1, 150, .8]] : [[0, 80, .9], [.6, 120, .7], [1, 170, 0]] : gas ? [[0, 120, .8], [.4, 150, .4], [1, 190, 0]] : tide ? [[0, 45], [.6, 100], [.93, 160], [.96, 222], [1, 222]] : sea ? [[0, 45], [1, 160]] : [[0, 200], [.35, 130], [.75, 60], [1, 10]];
-    for (const [at, i, a] of stops) g.addColorStop(at * reach, col(i, a));
-    x.beginPath(); if (x.roundRect) x.roundRect(0, 0, w, h, Math.min(this.radius, w / 2, h / 2)); else x.rect(0, 0, w, h); x.clip();
-    x.fillStyle = g;
-    if (!tide) x.fillRect(0, 0, gas === 2 ? w : w * fill, h);
-    else if (f < 2) x.fillRect(0, f ? 0 : h * (1 - fill), w, h * fill);
-    else x.fillRect(f === 3 ? w * (1 - fill) : 0, 0, w * fill, h);
-    c.style.opacity = '1';
-  }
-
-  forget() { this.sim = null; this.simName = null; this.drawn = ''; if (this.mask) { this.mask.raw = this.mask.soft = this.mask.tmp = null; this.mask.sig = ''; } }
-
-  douse() {                               // --phlo went back to none
-    this.tag('none'); this.name = 'none'; this.host.classList.remove('phlo-live'); this.lit = false;
-    if (this.canvas) this.canvas.style.opacity = '0'; if (this.top) this.top.style.opacity = '0';
-    this.unback();
-    if (this.sim) { this.sim.free(); this.sim = null; this.simName = null; }
-  }
-
-  destroy() {
-    seen.unobserve(this.host); sized.unobserve(this.host); burners.delete(this.host); this.tag('none');
-    if (this.sim) this.sim.free(); if (this.mask) this.mask.free(); if (this.canvas) this.canvas.remove(); if (this.top) this.top.remove(); this.unback();
-    this.host.classList.remove('phlo-on', 'phlo-on-void', 'phlo-live', 'phlo-by-text');
-  }
-}
-
-/* ───────────────────────── 10  Loop ───────────────────────── */
-
-const seen = new IntersectionObserver(list => {
-  for (const e of list) { const b = burners.get(e.target); if (b) b.seen = e.isIntersecting; }
-  wake();
-}, { rootMargin: '48px' });
-const sized = new ResizeObserver(list => {
-  for (const e of list) { const b = burners.get(e.target); if (b) { b.w = e.target.offsetWidth; b.h = e.target.offsetHeight; if (b.mask) b.mask.stale = true; } }
-  wake();
-});
-
-let raf = 0, last = 0;
-function wake() { if (!raf && burners.size) { last = 0; raf = requestAnimationFrame(frame); } }
-
-function frame(now) {
-  raf = 0;
-  const dt = last ? (now - last) / 1000 : 1 / 60;
-  last = now;
-  const busy = render(Math.min(dt, .1));
-  if (!paused) govern(dt * 1000);
-  if (busy) raf = requestAnimationFrame(frame);
-}
-
-function render(dt) {
-  const live = [];
-  let any = false;
-  for (const b of burners.values()) if (b.seen) { any = true; if (b.read(dt)) live.push(b); }
-  if (!live.length) return any;
-  if (!boot()) { if (gpu.failed) for (const b of live) b.fallback(); return any; }
-  const todo = [];
-  for (const b of live) if (b.prepare(dt)) { todo.push([b, 0]); if (b.top) todo.push([b, 1]); }
-  todo.sort((a, b) => b[0].ph - a[0].ph);
-  // pack everything onto shared sheets, so each frame needs as few GPU round trips as possible
-  let i = 0, most = 0;
-  while (i < todo.length) {
-    const width = Math.min(4096, Math.max(...todo.slice(i).map(([b]) => b.pw)));
-    let x = 0, y = 0, row = 0; const sheet = [];
-    for (; i < todo.length; i++) {
-      const [b, n] = todo[i];
-      if (x + b.pw > width) { x = 0; y += row; row = 0; }
-      if (y + b.ph > 4096 && sheet.length) break;
-      sheet.push([b, x, y, n]); x += b.pw; row = Math.max(row, b.ph);
+  function scan() {
+    // match selectors to elements, attach the new, release the gone
+    const want = new Set();
+    for (const s of [
+      ...found,
+      "[data-phlo]",
+      '[style*="--phlo:"]',
+      ...Object.keys(EFFECTS).map((n) => ".phlo-" + n),
+    ]) {
+      try {
+        for (const el of document.querySelectorAll(s)) want.add(el);
+      } catch (e) {
+        found.delete(s);
+      }
     }
-    const c = gpu.canvas, needH = y + row;
-    most = Math.max(most, width * needH);
-    if (c.width < width || c.height < needH) {
-      c.width = Math.max(c.width, Math.ceil(width / 128) * 128); c.height = Math.max(c.height, Math.ceil(needH / 128) * 128);
-    }
-    for (const [b, bx, by, n] of sheet) b.draw(bx, by, n);
-    for (const [b, bx, by, n] of sheet) b.show(bx, by, c.height, n);
+    for (const el of want)
+      if (!burners.has(el) && !el.classList.contains("phlo-canvas"))
+        burners.set(el, new Burner(el, false));
+    for (const [el, b] of burners)
+      if (!el.isConnected || (!b.byScript && !want.has(el))) b.destroy();
+    wake();
   }
-  if (todo.length) {                      // give memory back once the big elements have scrolled away
-    const c = gpu.canvas;
-    gpu.spare = most < c.width * c.height * .3 ? (gpu.spare || 0) + 1 : 0;
-    if (gpu.spare > 150) { c.width = c.height = 256; gpu.spare = 0; }
-  }
-  return any;
-}
 
-// Keeps the frame rate by trading resolution, and remembers what was too much.
-const gov = { avg: 16, fast: 100, slowFor: 0, okFor: 0, stall: 0, ceiling: 1 };
-function govern(ms) {
-  if (cfg.quality !== 'auto') { quality = clamp(+cfg.quality || 1, .25, 1.5); return; }
-  if (calm.matches) return;
-  if (ms > 250) { if (++gov.stall < 3) return; ms = 250; } else gov.stall = 0;      // one long pause is not a slow device, three are
-  gov.fast = Math.min(gov.fast + .01, Math.max(ms, 6));
-  gov.avg = lerp(gov.avg, ms, .06);
-  if (gov.avg > Math.max(gov.fast * 1.5, 19.5)) { gov.slowFor++; gov.okFor = 0; } else { gov.okFor++; gov.slowFor = 0; }
-  if (gov.slowFor * ms > 700 && gov.slowFor > 5 && quality > .4) { gov.ceiling = quality * .93; quality = Math.max(.4, quality * .84); gov.slowFor = 0; gov.avg = gov.fast; }
-  else if (gov.okFor > 420 && quality < gov.ceiling - .02) { quality = Math.min(gov.ceiling, quality * 1.06); gov.okFor = 0; }
-}
-
-calm.addEventListener('change', () => { for (const b of burners.values()) b.drawn = ''; wake(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
-
-/* ───────────────────────── 11  Finding elements ───────────────────────── */
-// Three ways in, all ending at the same CSS property:
-//   class="phlo-fire"      data-phlo="fire"      #navbar { --phlo: fire }      (or the same in a style attribute)
-// For the third, the kit reads the page's style sheets and collects every selector that sets --phlo.
-
-const found = new Set();
-const STATES = /:(?:hover|active|focus-within|focus-visible|focus|checked|target|open|disabled|enabled|invalid|valid|placeholder-shown|popover-open|indeterminate)(?![\w-])/g;
-
-function gather(rules, parent) {
-  for (const r of rules) {
-    if (r.selectorText !== undefined) {
-      const sel = parent ? splitTop(r.selectorText).map(s => s.includes('&') ? s.replace(/&/g, `:is(${parent})`) : `:is(${parent}) ${s}`).join() : r.selectorText;
-      if (r.style && r.style.getPropertyValue('--phlo').trim()) for (const s of splitTop(sel)) if (!s.includes('::')) found.add(s.replace(STATES, '') || '*');
-      if (r.cssRules && r.cssRules.length) gather(r.cssRules, sel);
-    } else if (r.cssRules) gather(r.cssRules, parent);
-    else if (r.styleSheet) readSheet(r.styleSheet);
-  }
-}
-function readSheet(s) { try { gather(s.cssRules); } catch (e) { /* a style sheet from another site cannot be read: use a class there */ } }
-
-function scan() {                         // match selectors to elements, attach the new, release the gone
-  const want = new Set();
-  for (const s of [...found, '[data-phlo]', '[style*="--phlo:"]', ...Object.keys(EFFECTS).map(n => '.phlo-' + n)]) {
-    try { for (const el of document.querySelectorAll(s)) want.add(el); } catch (e) { found.delete(s); }
-  }
-  for (const el of want) if (!burners.has(el) && !el.classList.contains('phlo-canvas')) burners.set(el, new Burner(el, false));
-  for (const [el, b] of burners) if (!el.isConnected || !b.byScript && !want.has(el)) b.destroy();
-  wake();
-}
-
-const ownSheet = document.createElement('style');
-function writeSheet() {
-  ownSheet.textContent = `@layer phlo {
-${Object.keys(EFFECTS).map(n => `  .phlo-${n}, [data-phlo="${n}"] { --phlo: ${n}; }`).join('\n')}
+  const ownSheet = document.createElement("style");
+  function writeSheet() {
+    ownSheet.textContent = `@layer phlo {
+${Object.keys(EFFECTS)
+  .map((n) => `  .phlo-${n}, [data-phlo="${n}"] { --phlo: ${n}; }`)
+  .join("\n")}
   :where(.phlo-on) { position: relative; isolation: isolate; }
   :where(.phlo-on-void) { position: relative; background: transparent; }
   .phlo-live.phlo-now-gold:is(.phlo-by-text, .phlo-etch, .phlo-solid), .phlo-live.phlo-now-gold :is(.phlo-etch, .phlo-solid):not(.phlo-box) { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }
@@ -2386,141 +4521,327 @@ ${Object.keys(EFFECTS).map(n => `  .phlo-${n}, [data-phlo="${n}"] { --phlo: ${n}
   @media (prefers-reduced-motion: reduce) { .phlo-on:is(:hover, :focus, :focus-within) > .phlo-front { opacity: 0 !important; } }
   @media (forced-colors: active) { .phlo-canvas { display: none !important; } .phlo-live, .phlo-live :is(.phlo-etch, .phlo-solid) { color: CanvasText !important; -webkit-text-fill-color: CanvasText !important; } }
 }`;
-}
-
-let queued = false, reread = false;
-function later(sheets) {
-  reread = reread || sheets;
-  if (queued) return;
-  queued = true;
-  queueMicrotask(() => { queued = false; if (reread) { reread = false; readAll(); } scan(); });
-}
-function readAll() {
-  found.clear();
-  for (const s of document.styleSheets) if (s.ownerNode !== ownSheet) readSheet(s);
-  for (const s of document.adoptedStyleSheets || []) readSheet(s);
-}
-
-const isSheet = n => n.nodeName === 'STYLE' || n.nodeName === 'LINK' && /stylesheet/i.test(n.rel);
-const watcher = new MutationObserver(list => {
-  let work = false, sheets = false;
-  for (const m of list) {
-    if (m.attributeName === 'style') { if (!burners.has(m.target) && m.target.style && m.target.style.getPropertyValue('--phlo').trim()) work = true; continue; }
-    if (m.type === 'attributes') { if (!m.target.classList.contains('phlo-canvas')) work = true; continue; }
-    if (m.type === 'characterData' || m.type === 'childList') {
-      const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      const b = el && burners.get(el.closest('.phlo-on'));
-      if (b && b.mask) b.mask.stale = true;
-      if (el && el.nodeName === 'STYLE') sheets = work = true;
-    }
-    for (const n of m.addedNodes) {
-      if (n.nodeType !== 1 || n.classList.contains('phlo-canvas')) continue;
-      work = true;
-      if (isSheet(n)) { sheets = true; n.addEventListener('load', () => later(true), { once: true }); }
-      const b = burners.get(n.parentElement && n.parentElement.closest('.phlo-on')); if (b) b.look = 0;
-    }
-    for (const n of m.removedNodes) if (n.nodeType === 1 && !n.classList.contains('phlo-canvas')) { work = true; if (isSheet(n)) sheets = true; }
   }
-  if (work) later(sheets);
-});
 
-/* ───────────────────────── 12  Public API ───────────────────────── */
-
-const all = t => typeof t === 'string' ? [...document.querySelectorAll(t)] : t instanceof Element ? [t] : [...t];
-function setProps(el, o) {
-  for (const k in o) {
-    const v = o[k], name = k === 'effect' ? '--phlo' : '--phlo-' + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
-    if (v === null || v === undefined) el.style.removeProperty(name);
-    else el.style.setProperty(name, Array.isArray(v) ? v.join(k === 'bleed' ? 'px ' : ', ') + (k === 'bleed' ? 'px' : '') : String(v));
-  }
-}
-function handle(b) {
-  return {
-    element: b.host,
-    set(o) { setProps(b.host, o); wake(); return this; },
-    flare(x = .5, y = .5, power = 1.6, seconds = 1.1) {       // a burst at a point, 0..1 from the top left
-      if (b.vit) b.vit.flares.push({ x, y, power, life: seconds, age: 0, r: clamp(Math.max(b.w, b.h) * .22, 24, 320) });
-      return this;
-    },
-    refresh() { if (b.mask) b.mask.stale = true; b.look = 0; b.drawn = ''; wake(); return this; },
-    /** What the element is doing right now, in px from its top left. Handy for debugging. */
-    inspect() {
-      const v = b.vit; if (!v) return null;
-      const at = (x, y, r, power) => ({ x: x - b.bleed[3], y: b.h - (y - b.bleed[2]), r, power });
-      return { effect: b.name, breath: v.breath, hotspots: v.spots.map(s => at(s.x, s.y, s.r, s.now || 0)), pointer: at(v.ptr.x, v.ptr.y, v.ptr.r || 0, v.ptr.power), rendered: [b.pw, b.ph] };
-    },
-    destroy() { b.destroy(); setProps(b.host, { effect: null }); },
-  };
-}
-
-const Phlogiston = {
-  version: '1.3.0',
-  /** Set elements alight. target: selector, element or list. options: an effect name, or { effect, palette, heat, … } */
-  attach(target, options = {}) {
-    const o = typeof options === 'string' ? { effect: options } : options;
-    const hs = all(target).map(el => {
-      setProps(el, o);
-      let b = burners.get(el);
-      if (!b) burners.set(el, b = new Burner(el, true)); else b.byScript = true;
-      return handle(b);
+  let queued = false,
+    reread = false;
+  function later(sheets) {
+    reread = reread || sheets;
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      if (reread) {
+        reread = false;
+        readAll();
+      }
+      scan();
     });
-    wake();
-    return hs.length === 1 ? hs[0] : hs;
-  },
-  detach(target) { for (const el of all(target)) { const b = burners.get(el); if (b) b.destroy(); setProps(el, { effect: null }); } },
-  get(target) { const b = burners.get(all(target)[0]); return b ? handle(b) : null; },
-  scan() { readAll(); scan(); },
-  pause() { paused = true; },
-  play() { paused = false; for (const b of burners.values()) b.drawn = ''; wake(); },
-  get paused() { return paused; },
-  /** Add a named palette: a list of colours, or text such as '#000 0%, #f40 60%, #fff' */
-  palette(name, colors) { PALETTES[name] = Array.isArray(colors) ? colors.join(', ') : colors; },
-  /** Add an effect. glsl must define vec4 phlo(vec2 p, float life). It gets every helper in section 3. */
-  effect(name, def) { EFFECTS[name] = { palette: 'wood', from: 'all', res: 1, ...def }; delete gpu.progs[name]; writeSheet(); later(true); },
-  /** Compile an effect without using it. Returns null if it is fine, or the compiler's message. */
-  check(glsl) {
-    if (!boot()) return 'WebGL 2 is not available here.';
-    const before = HEAD + enc(), s = gl.createShader(gl.FRAGMENT_SHADER);
-    gl.shaderSource(s, before + glsl + MAIN); gl.compileShader(s);
-    const ok = gl.getShaderParameter(s, gl.COMPILE_STATUS), log = gl.getShaderInfoLog(s) || 'It did not compile.', skip = before.split('\n').length - 1;
-    gl.deleteShader(s);
-    return ok ? null : log.replace(/\0/g, '').trim().split('\n')[0].replace(/^ERROR: \d+:(\d+): /, (_, n) => 'Line ' + (n - skip) + ': ');
-  },
-  config(o) { Object.assign(cfg, o); if (o.quality && o.quality !== 'auto') quality = +o.quality; wake(); },
-  /** Let a tilted phone move the light on gold. Call it from a tap, because some phones ask first. Resolves to true once the sensor answers. */
-  async tilt(on = true) {
-    removeEventListener('deviceorientation', leaned); tilt.on = false; tilt.base = null;
-    const D = window.DeviceOrientationEvent; if (!on || !D) return false;
-    try { if (D.requestPermission && await D.requestPermission() !== 'granted') return false; } catch (e) { return false; }
-    return new Promise(done => { tilt.first = done; addEventListener('deviceorientation', leaned); setTimeout(() => done(false), 900); });
-  },
-  /** Move time by hand, in ms. Useful for tests and for recording. */
-  tick(ms = 16.7) { forced = true; try { render(ms / 1000); } finally { forced = false; } },
-  get stats() { return { elements: burners.size, awake: [...burners.values()].filter(b => b.seen && b.name !== 'none').length, quality, webgl: gpu.failed ? false : gl ? true : null, float: gpu.float }; },
-  get effects() { return Object.keys(EFFECTS); },
-  get palettes() { return Object.keys(PALETTES); },
-  ramp,
-};
-root.Phlogiston = Phlogiston;
-if (typeof module === 'object' && module.exports) module.exports = Phlogiston;
+  }
+  function readAll() {
+    found.clear();
+    for (const s of document.styleSheets)
+      if (s.ownerNode !== ownSheet) readSheet(s);
+    for (const s of document.adoptedStyleSheets || []) readSheet(s);
+  }
 
-if (window.CSS && CSS.registerProperty) {
-  const reg = d => { try { CSS.registerProperty(d); } catch (e) { /* registered already */ } };
-  reg({ name: '--phlo', syntax: '*', inherits: false });
-  for (const w of WORDS) reg({ name: '--phlo-' + w, syntax: '*', inherits: false });
-  for (const k in NUMS) reg({ name: '--phlo-' + k, syntax: '<number>', inherits: false, initialValue: String(NUMS[k][0]) });
-}
-writeSheet();
-document.head.prepend(ownSheet);
+  const isSheet = (n) =>
+    n.nodeName === "STYLE" ||
+    (n.nodeName === "LINK" && /stylesheet/i.test(n.rel));
+  const watcher = new MutationObserver((list) => {
+    let work = false,
+      sheets = false;
+    for (const m of list) {
+      if (m.attributeName === "style") {
+        if (
+          !burners.has(m.target) &&
+          m.target.style &&
+          m.target.style.getPropertyValue("--phlo").trim()
+        )
+          work = true;
+        continue;
+      }
+      if (m.type === "attributes") {
+        if (!m.target.classList.contains("phlo-canvas")) work = true;
+        continue;
+      }
+      if (m.type === "characterData" || m.type === "childList") {
+        const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+        const b = el && burners.get(el.closest(".phlo-on"));
+        if (b && b.mask) b.mask.stale = true;
+        if (el && el.nodeName === "STYLE") sheets = work = true;
+      }
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1 || n.classList.contains("phlo-canvas")) continue;
+        work = true;
+        if (isSheet(n)) {
+          sheets = true;
+          n.addEventListener("load", () => later(true), { once: true });
+        }
+        const b = burners.get(
+          n.parentElement && n.parentElement.closest(".phlo-on"),
+        );
+        if (b) b.look = 0;
+      }
+      for (const n of m.removedNodes)
+        if (n.nodeType === 1 && !n.classList.contains("phlo-canvas")) {
+          work = true;
+          if (isSheet(n)) sheets = true;
+        }
+    }
+    if (work) later(sheets);
+  });
 
-function start() {
-  readAll(); scan();
-  if (cfg.observe) watcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'id', 'data-phlo', 'style'] });
-}
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
-addEventListener('load', () => later(true));
-if (document.fonts) {
-  const again = () => { for (const b of burners.values()) if (b.mask) b.mask.stale = true; wake(); };
-  document.fonts.ready.then(again); document.fonts.addEventListener?.('loadingdone', again);
-}
+  /* ───────────────────────── 12  Public API ───────────────────────── */
+
+  const all = (t) =>
+    typeof t === "string"
+      ? [...document.querySelectorAll(t)]
+      : t instanceof Element
+        ? [t]
+        : [...t];
+  function setProps(el, o) {
+    for (const k in o) {
+      const v = o[k],
+        name =
+          k === "effect"
+            ? "--phlo"
+            : "--phlo-" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+      if (v === null || v === undefined) el.style.removeProperty(name);
+      else
+        el.style.setProperty(
+          name,
+          Array.isArray(v)
+            ? v.join(k === "bleed" ? "px " : ", ") + (k === "bleed" ? "px" : "")
+            : String(v),
+        );
+    }
+  }
+  function handle(b) {
+    return {
+      element: b.host,
+      set(o) {
+        setProps(b.host, o);
+        wake();
+        return this;
+      },
+      flare(x = 0.5, y = 0.5, power = 1.6, seconds = 1.1) {
+        // a burst at a point, 0..1 from the top left
+        if (b.vit)
+          b.vit.flares.push({
+            x,
+            y,
+            power,
+            life: seconds,
+            age: 0,
+            r: clamp(Math.max(b.w, b.h) * 0.22, 24, 320),
+          });
+        return this;
+      },
+      refresh() {
+        if (b.mask) b.mask.stale = true;
+        b.look = 0;
+        b.drawn = "";
+        wake();
+        return this;
+      },
+      /** What the element is doing right now, in px from its top left. Handy for debugging. */
+      inspect() {
+        const v = b.vit;
+        if (!v) return null;
+        const at = (x, y, r, power) => ({
+          x: x - b.bleed[3],
+          y: b.h - (y - b.bleed[2]),
+          r,
+          power,
+        });
+        return {
+          effect: b.name,
+          breath: v.breath,
+          hotspots: v.spots.map((s) => at(s.x, s.y, s.r, s.now || 0)),
+          pointer: at(v.ptr.x, v.ptr.y, v.ptr.r || 0, v.ptr.power),
+          rendered: [b.pw, b.ph],
+        };
+      },
+      destroy() {
+        b.destroy();
+        setProps(b.host, { effect: null });
+      },
+    };
+  }
+
+  const Phlogiston = {
+    version: "1.3.1",
+    /** Set elements alight. target: selector, element or list. options: an effect name, or { effect, palette, heat, … } */
+    attach(target, options = {}) {
+      const o = typeof options === "string" ? { effect: options } : options;
+      const hs = all(target).map((el) => {
+        setProps(el, o);
+        let b = burners.get(el);
+        if (!b) burners.set(el, (b = new Burner(el, true)));
+        else b.byScript = true;
+        return handle(b);
+      });
+      wake();
+      return hs.length === 1 ? hs[0] : hs;
+    },
+    detach(target) {
+      for (const el of all(target)) {
+        const b = burners.get(el);
+        if (b) b.destroy();
+        setProps(el, { effect: null });
+      }
+    },
+    get(target) {
+      const b = burners.get(all(target)[0]);
+      return b ? handle(b) : null;
+    },
+    scan() {
+      readAll();
+      scan();
+    },
+    pause() {
+      paused = true;
+    },
+    play() {
+      paused = false;
+      for (const b of burners.values()) b.drawn = "";
+      wake();
+    },
+    get paused() {
+      return paused;
+    },
+    /** Add a named palette: a list of colours, or text such as '#000 0%, #f40 60%, #fff' */
+    palette(name, colors) {
+      PALETTES[name] = Array.isArray(colors) ? colors.join(", ") : colors;
+    },
+    /** Add an effect. glsl must define vec4 phlo(vec2 p, float life). It gets every helper in section 3. */
+    effect(name, def) {
+      EFFECTS[name] = { palette: "wood", from: "all", res: 1, ...def };
+      delete gpu.progs[name];
+      writeSheet();
+      later(true);
+    },
+    /** Compile an effect without using it. Returns null if it is fine, or the compiler's message. */
+    check(glsl) {
+      if (!boot()) return "WebGL 2 is not available here.";
+      const before = HEAD + enc(),
+        s = gl.createShader(gl.FRAGMENT_SHADER);
+      gl.shaderSource(s, before + glsl + MAIN);
+      gl.compileShader(s);
+      const ok = gl.getShaderParameter(s, gl.COMPILE_STATUS),
+        log = gl.getShaderInfoLog(s) || "It did not compile.",
+        skip = before.split("\n").length - 1;
+      gl.deleteShader(s);
+      return ok
+        ? null
+        : log
+            .replace(/\0/g, "")
+            .trim()
+            .split("\n")[0]
+            .replace(
+              /^ERROR: \d+:(\d+): /,
+              (_, n) => "Line " + (n - skip) + ": ",
+            );
+    },
+    config(o) {
+      Object.assign(cfg, o);
+      if (o.quality && o.quality !== "auto") quality = +o.quality;
+      wake();
+    },
+    /** Let a tilted phone move the light on gold. Call it from a tap, because some phones ask first. Resolves to true once the sensor answers. */
+    async tilt(on = true) {
+      removeEventListener("deviceorientation", leaned);
+      tilt.on = false;
+      tilt.base = null;
+      const D = window.DeviceOrientationEvent;
+      if (!on || !D) return false;
+      try {
+        if (D.requestPermission && (await D.requestPermission()) !== "granted")
+          return false;
+      } catch (e) {
+        return false;
+      }
+      return new Promise((done) => {
+        tilt.first = done;
+        addEventListener("deviceorientation", leaned);
+        setTimeout(() => done(false), 900);
+      });
+    },
+    /** Move time by hand, in ms. Useful for tests and for recording. */
+    tick(ms = 16.7) {
+      forced = true;
+      try {
+        render(ms / 1000);
+      } finally {
+        forced = false;
+      }
+    },
+    get stats() {
+      return {
+        elements: burners.size,
+        awake: [...burners.values()].filter((b) => b.seen && b.name !== "none")
+          .length,
+        quality,
+        webgl: gpu.failed ? false : gl ? true : null,
+        float: gpu.float,
+      };
+    },
+    get effects() {
+      return Object.keys(EFFECTS);
+    },
+    get palettes() {
+      return Object.keys(PALETTES);
+    },
+    ramp,
+  };
+  root.Phlogiston = Phlogiston;
+  if (typeof module === "object" && module.exports) module.exports = Phlogiston;
+
+  if (window.CSS && CSS.registerProperty) {
+    const reg = (d) => {
+      try {
+        CSS.registerProperty(d);
+      } catch (e) {
+        /* registered already */
+      }
+    };
+    reg({ name: "--phlo", syntax: "*", inherits: false });
+    for (const w of WORDS)
+      reg({ name: "--phlo-" + w, syntax: "*", inherits: false });
+    for (const k in NUMS)
+      reg({
+        name: "--phlo-" + k,
+        syntax: "<number>",
+        inherits: false,
+        initialValue: String(NUMS[k][0]),
+      });
+  }
+  writeSheet();
+  document.head.prepend(ownSheet);
+
+  function start() {
+    readAll();
+    scan();
+    if (cfg.observe)
+      watcher.observe(document.documentElement, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["class", "id", "data-phlo", "style"],
+      });
+  }
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", start);
+  else start();
+  addEventListener("load", () => later(true));
+  if (document.fonts) {
+    const again = () => {
+      for (const b of burners.values()) if (b.mask) b.mask.stale = true;
+      wake();
+    };
+    document.fonts.ready.then(again);
+    document.fonts.addEventListener?.("loadingdone", again);
+  }
 })(globalThis);
