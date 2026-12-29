@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sea background</title>
+    <script src="phlogiston.js" defer></script>
+    <style>
+      /* The whole background: one empty element and these lines. Use it where a <video> used to be. */
+      #sea {
+        position: fixed;
+        inset: 0;
+        z-index: -1;
+        background: linear-gradient(
+          #7d5636,
+          #b98348 55%,
+          #d9a45c
+        ); /* the sand */
+        --phlo: water;
+        --phlo-palette: sunset;
+        --phlo-from: top; /* waves roll in from the top edge */
+        --phlo-fill: 0.52; /* how far down the shoreline lies */
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font:
+          18px/1.5 system-ui,
+          sans-serif;
+        color: #fff4e0;
+        display: grid;
+        align-items: end;
+        justify-items: end;
+        padding: 5vmin;
+      }
+      main {
+        background: #120b06cc;
+        padding: 28px 34px;
+        border-radius: 14px;
+        max-width: 460px;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 40px;
+        line-height: 1.1;
+      }
+      p {
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="sea" aria-hidden="true"></div>
+    <main>
+      <h1>Your name here</h1>
+      <p>
+        Move the pointer, or touch the water. The sun follows you, and every
+        wave is different.
+      </p>
+    </main>
+  </body>
+</html>

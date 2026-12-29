@@ -1,6 +1,6 @@
 /*!
- * Phlogiston 1.0.0
- * Fire and plasma that live inside HTML elements. No dependencies. MIT licence.
+ * Phlogiston 1.1.0
+ * Fire, plasma and water that live inside HTML elements. No dependencies. MIT licence.
  *
  *   <script src="phlogiston.js" defer></script>
  *
@@ -12,7 +12,7 @@
  *   2  Palettes          256-step colour ramps, from names, colours or kelvins
  *   3  Shader library    noise, zones and life support shared by every effect
  *   4  Effects           one GLSL function each
- *   5  Simulations       fire (feedback) and inferno (fluid)
+ *   5  Simulations       fire (feedback), inferno (fluid) and water (waves and tide)
  *   6  GPU               one shared WebGL 2 context for the whole page
  *   7  Masks             fuel, firebreaks, solids and etched text, read from the DOM
  *   8  Vitals            breath, wandering hotspots, touch
@@ -44,7 +44,7 @@
     glass: [0, 0, 1], // thick glass in front
     touch: [1, 0, 3], // response to the pointer
     calm: [1, 0, 1], // strength of firebreaks
-    sparks: [1, 0, 4], // fire and inferno
+    sparks: [1, 0, 4], // sparks above flames, raindrops on water
     pixel: [1, 1, 64], // size of one rendered pixel, in CSS px
     colors: [0, 0, 32768], // limit the palette, 0 for no limit
     resolution: [1, 0.1, 3], // render density multiplier
@@ -124,6 +124,14 @@
       "#00060c 0%, #003a34 20%, #00a86b 40%, #5dffa0 58%, #8f8cff 78%, #ff8ad8 100%",
     solar:
       "#1a0300 0%, #6b1500 20%, #d94a00 42%, #ff8a12 60%, #ffc24a 78%, #ffe9b0 91%, #fffaf0 100%",
+    // for water: deep, body, shallow, then foam at 86% and the sun's glint at the very end
+    sea: "#000a30 0%, #00307c 20%, #0055aa 40%, #1c86dc 56%, #7fd0ff 72%, #ffffff 86%, #ffe2a0 94%, #ffc35a 100%",
+    sunset:
+      "#07091c 0%, #1b2342 18%, #3d4468 34%, #8a5a4e 50%, #d98a3c 64%, #ffc46a 76%, #fff1e2 86%, #ffe9a8 94%, #fff6cf 100%",
+    lagoon:
+      "#00151f 0%, #00495e 20%, #0093a0 42%, #35d3c0 60%, #a6f5dc 76%, #ffffff 86%, #fff6c8 100%",
+    mercury:
+      "#07080c 0%, #2a2f3a 24%, #6d7688 46%, #b9c2d0 66%, #eef2f8 86%, #ffffff 100%",
     mono: "#000000 0%, #ffffff 100%",
   };
 
@@ -357,7 +365,9 @@ void main(){
   float calm = uHasMask > .5 ? soft(p).g * uCalm : 0.;
   vec4 c = phlo(q, lifeAt(q) * (1. - .8*calm));
   c.rgb *= 1. - .72*calm;
+#ifndef OWN_FILL
   if (uFill < 1. && uFrom != 0){ float x = uBox.x + uBox.z*uFill; c.a *= smoothstep(.6, -.6, (p.x - x)/max(uPx, .5)); }
+#endif
   c.a = clamp(c.a, 0., 1.);
   vec3 v = max(c.rgb, 0.);
   v = v / (1. + max(max(v.r, v.g), v.b) * .12) * 1.12;           // hold colour in the brightest parts
@@ -672,6 +682,139 @@ vec4 phlo(vec2 p, float life){                      // a small star the size of 
     c = mix(c, k + pal(.9)*pow(max(1. - z, 0.), 3.)*.5, in_); al = mix(al, 1., in_);
   }
   return vec4(c, al);
+}`,
+  };
+
+  /* ── Water ──
+   Seen from above. A few travelling waves give the swell, a wave simulation adds everything that touches it,
+   and a tide decides how much of the element is under water. Where rays of light cross, the floor lights up:
+   the brightness is one over the area that a patch of light is squeezed into, worked out from the curve of the surface. */
+
+  const WAVES = [
+    [196, 0, 2.1],
+    [131, 0.95, 1.45],
+    [97, -1.15, 1.05],
+    [79, 2.2, 0.78],
+    [66, -2.4, 0.6],
+    [43, 0.55, 0.3],
+    [27, -1.7, 0.1],
+  ]; // length px, angle off the flow, height px
+  const TIDE = `
+uniform vec4 uWave[7]; uniform vec4 uTide; uniform vec2 uFlow;   // tide: level, reach, waves per second, 1 if there is a shore
+float span(){ return uFrom == 2 || uFrom == 3 || uFrom == 6 ? uBox.z : uFrom == 4 || uFrom == 5 ? min(uBox.z, uBox.w)*.5 : uBox.w; }
+float beach(vec2 p){                               // height of the ground: 0 where the water comes from, 1 at the far side
+  vec2 q = (p - uBox.xy)/uBox.zw; float s = q.x;
+  if (uFrom == 0) s = q.y; else if (uFrom == 1) s = 1. - q.y; else if (uFrom == 3) s = 1. - q.x;
+  else if (uFrom == 4) s = clamp(-edge(p)/span(), 0., 1.); else if (uFrom == 5) s = length(p - uBox.xy - uBox.zw*.5)/span();
+  return s;
+}
+float front(vec2 p, int i, float t){               // how far wave i has run up right now: quick in, slow back
+  float fi = float(i), ph = t*uTide.z + (i == 2 ? .23 : fi*.5) + 40., k = floor(ph), f = ph - k, px = max(uTide.y*span(), 4.);
+  float up = f < .36 ? 1. - pow(1. - f/.36, 2.2) : 1. - smoothstep(0., 1., (f - .36)/.64);
+  vec2 q = p/(px*2.6 + 14.) + vec2(k*7.31 + fi*3.17, k*2.77);
+  return uTide.x + uTide.y*((i == 2 ? -.62 : 0.) + up*(.45 + .95*h21(vec2(k, fi + 3.))) - .55 + .42*noise(q, t*.16) + .13*noise(q*2.9, t*.3));
+}
+float bank(vec2 p){                                // text stands on a sandbank, high enough for any wave, however small the text is
+  if (uHasMask < .5) return 0.;
+  float g = soft(p + 9.*vec2(noise(p/47., 0.), noise(p/47. + 7., 0.))).g;
+  return min(1., 2.4*g)*uCalm*max(.8, 1.35*(uTide.x + uTide.y))*(1. + .3*noise(p/70., 0.));
+}
+float ground(vec2 p){ return beach(p) + bank(p); }
+`;
+
+  EFFECTS.water = {
+    palette: "sea",
+    from: "all",
+    res: 1,
+    sim: "water",
+    glsl:
+      TIDE +
+      `
+#define OWN_FILL
+uniform sampler2D uState, uSlope; uniform vec2 uSun; uniform float uCell;
+float lace(vec2 p, float t){                        // foam breaks up into a net: distance to the nearest thread
+  vec2 c = floor(p), f = p - c; float a = 9., b = 9.;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++){
+    vec2 o = vec2(i, j), r = h22(c + o); r = .5 + .42*sin(t*(.4 + r.yx*.6) + TAU*r); r += o - f;
+    float d = dot(r, r); if (d < a){ b = a; a = d; } else if (d < b) b = d;
+  }
+  return sqrt(b) - sqrt(a);
+}
+vec4 phlo(vec2 p, float life){
+  float t = uT, S = span(), z = uScale;
+  vec2 uv = p/uSize; vec4 st = texture(uState, uv), sl = texture(uSlope, uv);
+  float calm = uHasMask > .5 ? soft(p).g*uCalm : 0.;
+
+  // the tide
+  float depth = 400., cover = 1., line = 0.;
+  if (uTide.w > .5){
+    float g = ground(p), L = -9.;
+    for (int i = 0; i < 3; i++){ float l = front(p, i, t); L = max(L, l); float d = (l - g)*S; line = max(line, smoothstep(7., 1.5, abs(d - 1.5))); }
+    depth = (L - g)*S; cover = smoothstep(-.8, .8, depth);
+  }
+  float deep = 1. - exp(-max(depth, 0.)/(95.*z + S*.10));
+
+  // slope and curve of the surface: travelling waves plus the simulation
+  vec3 n1 = noised(p/(165.*z) + uFlow*t*.0016, t*.24), n2 = noised(p/(71.*z) + 5.1 - uFlow*t*.0022, t*.42), n3 = noised(p/(29.*z) + 11.7, t*.8);
+  vec2 G = sl.xy; vec3 H = vec3(sl.z*.5, 0., sl.z*.5); float h = clamp(st.r*4., -2.6, 2.6), live = (1. - .55*calm)*(.45 + .55*uHeat);
+  for (int i = 0; i < 7; i++){
+    vec4 k = uWave[i]; float fi = float(i), a = dot(k.xy, p) - k.z*t + fi*1.9 + n1.x*(2.6 + fi*.9) + n2.x*(.5 + fi*.35), s = sin(a), c = cos(a);
+    float m = k.w*live*(.62 + .55*sin(fi*2.4 + n1.x*5. + n2.x*2.)), e = exp(s*.9 - .9);      // waves come in groups, with crests sharper than the troughs
+    h += m*(e*2. - 1.); G += 1.8*m*e*c*k.xy; H += 1.8*m*e*(.9*c*c - s)*vec3(k.x*k.x, k.x*k.y, k.y*k.y);
+  }
+  vec2 G0 = G; float chop = live*z; G += chop*(n2.yz*1.15/71. + n3.yz*.62/29.)*2.2; h += chop*(n2.x*1.6 + n3.x*.6);
+  // light gathered on the floor, split a little by colour
+  vec3 D = vec3(145.*.92, 145., 145.*1.10)*z*(.45 + .55*deep), det = (1. - D*H.x)*(1. - D*H.z) - D*D*H.y*H.y;
+  vec3 net = clamp(.30/(abs(det) + .12) - .24, 0., 2.1);
+
+  // letters lying on the floor, seen through the moving surface
+  vec2 r = p + G0*24.*z + sl.xy*10.; float ink = 0., shade = 0.;
+  if (uHasMask > .5){ ink = mask(r).b; shade = max(soft(r + vec2(-5., 9.)).b*(1. - ink), 1.25*soft(r + vec2(-11., 17.)).r); }     // and the shadows of things afloat
+
+  float lam = dot(normalize(vec3(-G*2.6, 1.)), normalize(vec3(-.35, .62, .70)));
+  float x = mix(.60, .30, deep) + .030*h + .10*(lam - .70) - .05*calm + .06*(life - 1.);
+  vec3 c = pal(clamp(x, .02, .74))*(.66 + .52*lam);
+  c += pal(.72)*net*(.78 - .20*deep)*(.35 + .65*life)*(1. - .7*calm);
+  c *= 1. - .55*shade;
+  if (ink > .002) c = mix(c, pal(.84)*(.46 + .34*lam) + net*pal(.80)*.42, ink*.94);
+
+  // sky on the slopes that tilt towards it
+  float tilt = clamp(length(G)*2.1, 0., 1.), sky = tilt*tilt*max(dot(normalize(G + 1e-4), normalize(vec2(.3, -1.))), 0.);
+  c += pal(.74)*sky*.50;
+
+  // the sun: thousands of small facets that flash when they face you, thickest around one point
+  float sheen = max(cover, st.a*.85); vec2 q = (p - uSun)*vec2(1., .52); float mn = min(uBox.z, uBox.w), fine = clamp(mn/640., .70, 1.), R = clamp(min(max(uBox.z, uBox.w)*.23, mn*.36), 30., 300.);
+  float beam = exp(-dot(q, q)/(R*R))*(.45 + .75*life)*uHeat; vec3 glint = vec3(0.);
+  if (beam*sheen > .01){
+    vec2 bent = p + G*30.;
+    for (int i = 0; i < 2; i++){
+      float cs = (i == 0 ? 3.4 : 6.2)*fine; vec2 g = bent/cs + float(i)*31.7, id = floor(g), rn = h22(id), o = fract(g) - .5 - (h22(id + 5.) - .5)*.5;
+      float flash = pow(.5 + .5*sin(t*(2.2 + 5.*rn.y) + rn.x*TAU*3. + h*.9), 7.);
+      glint += step(1. - .54*beam, rn.x)*flash*exp(-dot(o, o)*(i == 0 ? 7. : 11.))*(i == 0 ? 1.1 : 1.9);
+    }
+    float cs = 64.*fine; vec2 g = p/cs + 3.3, id = floor(g), rn = h22(id + 71.), o = (fract(g) - .5 - (h22(id + 9.) - .5)*.55)*cs;       // now and then, a star
+    float on = pow(max(sin(t*(.7 + rn.y) + rn.x*TAU), 0.), 18.)*step(.80 - .45*beam, rn.x)*beam;
+    glint += on*1.7*(exp(-abs(o.x)*.13 - abs(o.y)*1.5) + exp(-abs(o.y)*.13 - abs(o.x)*1.5) + 1.4*exp(-dot(o, o)*.22));
+    glint += beam*beam*.09;
+  }
+  glint *= mix(pal(1.), vec3(1.), .30)*(1. - .8*calm);
+
+  // foam: a net that thins out as it dies
+  float f = st.b + line*.55; vec3 foam = vec3(0.); float fa = 0.;
+  if (f > .02){
+    vec2 fp = (p + G*9.)/(17.*z); float n = lace(fp, t), n2 = lace(fp*2.35 + 4., t*1.3);
+    fa = max(smoothstep(.02 + 1.05*f, .55*f*f, n), .75*smoothstep(.02 + .75*f, .3*f*f, n2)*smoothstep(.25, .7, f));
+    fa = clamp(max(fa, smoothstep(.98, 1.25, f)), 0., 1.)*smoothstep(.02, .22, f);
+    foam = pal(.86)*(.80 + .22*lam);
+  }
+  c = mix(c, foam, fa*cover*.95);
+
+  // wet ground keeps a dark shine after the water has gone
+  float al = cover*mix(.70, .985, smoothstep(0., .55, deep)); al = max(al, fa*cover);
+  float wet = st.a*(1. - cover); vec3 v = c*al + pal(.70)*wet*.05; al = max(al, wet*.30);
+  float ga = clamp(max(glint.r, max(glint.g, glint.b))*sheen, 0., 1.); v += glint*sheen; al = max(al, ga);
+  float drift = fa*wet; v = mix(v, pal(.86)*.95, drift*.8); al = max(al, drift*.8);
+  return vec4(v/max(al, .001), al*smoothstep(.02, .35, life));
 }`,
   };
 
@@ -1355,12 +1498,453 @@ void main(){
     return (r.n + 0.5) / 64;
   }
 
+  /* ── Water simulation ──
+   Red is the height of the surface, green its motion, blue the foam, alpha how wet the ground still is. */
+
+  SOURCES["water-step"] = () =>
+    HEAD +
+    enc() +
+    TIDE +
+    `
+uniform sampler2D uPrev; uniform vec2 uTexel; uniform float uDt, uCell; uniform vec4 uMvBox[6], uDrop[8]; uniform vec2 uMvBy[6];
+float block(vec2 q){ return uHasMask > .5 ? step(.45, texture(uMask, q).r) : 0.; }
+void main(){
+  vec2 p = vUv*uSize; float t = uT, S = span(), calm = uHasMask > .5 ? soft(p).g*uCalm : 0.;
+  float depth = 400., cover = 1., run = 0., surf = 0.; vec2 dir = vec2(0.);
+  if (uTide.w > .5){
+    float g = ground(p), L = -9., was = -9.;
+    for (int i = 0; i < 3; i++){
+      float a = front(p, i, t), b = front(p, i, t - .05), d = (a - g)*S; L = max(L, a); was = max(was, b);
+      surf = max(surf, smoothstep(6., 60., (a - b)*S*20.)*smoothstep(3. + uTide.y*S*.15, 1., abs(d - 2. - uTide.y*S*.05)));
+    }
+    depth = (L - g)*S; cover = smoothstep(-1., 1., depth); run = clamp((L - was)*S*20., -420., 420.);
+    vec2 e = vec2(1.5, 0.); dir = vec2(beach(p + e.xy) - beach(p - e.xy), beach(p + e.yx) - beach(p - e.yx)); dir /= max(length(dir), 1e-4);
+  }
+  vec2 q = vUv - (uFlow*cover + dir*run*.85*exp(-max(depth, 0.)/(S*uTide.y*1.2 + 12.)))*uDt/uSize;   // the wash carries foam up and back
+  vec4 c = texture(uPrev, q); vec2 x = vec2(uTexel.x, 0.), y = vec2(0., uTexel.y);
+  vec2 l = mix(texture(uPrev, q - x).rg, c.rg, block(vUv - x)), r = mix(texture(uPrev, q + x).rg, c.rg, block(vUv + x));
+  vec2 b = mix(texture(uPrev, q - y).rg, c.rg, block(vUv - y)), a = mix(texture(uPrev, q + y).rg, c.rg, block(vUv + y)), lap = l + r + a + b - 4.*c.rg;
+  float u = (c.g + lap.r*.235 + lap.g*.032 - c.r*.0040)*(.9945 - .05*calm), h = (c.r + u)*.9982;          // stiffness, a little syrup, and a pull back to level
+  for (int i = 0; i < 8; i++) if (uDrop[i].w != 0.){ vec2 d = (p - uDrop[i].xy)/uDrop[i].z; u -= uDrop[i].w*exp(-dot(d, d)); }
+  vec2 d = (p - uPtr.xy)/max(uPtr.z*.17, 7.); h = mix(h, -1.05*uPtr.w, .30*exp(-dot(d, d))*step(.01, uPtr.w));        // a finger pressed into the surface
+  float hull = 0.;
+  if (uHasMask > .5){                              // things that move push the water ahead of them and leave a hollow behind
+    vec2 e = vec2(4., 0.), n = vec2(soft(p + e.xy).r - soft(p - e.xy).r, soft(p + e.yx).r - soft(p - e.yx).r);
+    for (int i = 0; i < 6; i++) if (p.x > uMvBox[i].x && p.y > uMvBox[i].y && p.x < uMvBox[i].z && p.y < uMvBox[i].w) u -= clamp(dot(n, uMvBy[i])*.042*smoothstep(.2, 1.4, length(uMvBy[i])), -.30, .30);
+    hull = soft(p).r*(1. - block(vUv));
+  }
+  float hold = mix(.72, 1., cover);                // the beach swallows ripples, and so does the open sea at the edges
+  if (uTide.w > .5 || length(uFlow) > 12.) hold *= mix(.88, 1., smoothstep(0., 26., min(min(p.x, uSize.x - p.x), min(p.y, uSize.y - p.y))));
+  h *= hold; u *= hold;
+  float f = c.b*exp(-uDt*(.42 + .55*(1. - cover)));
+  f = max(f, surf*(.70 + .62*noise(p/vec2(61., 47.), t*.35) + .24*noise(p/17., t*.9)));
+  f += uDt*(2.4*uPtr.w*exp(-dot(d, d)*.5) + hull*(.10 + min(length(uFlow + dir*run)*.007, .8)))*cover;
+  if (uTide.w < .5 && length(uFlow) > 12.){         // a stream carries long ribbons of foam
+    vec2 k = normalize(uFlow), z = vec2(dot(p, k) - length(uFlow)*t, dot(p, vec2(-k.y, k.x)));
+    f += uDt*.50*smoothstep(.25, .85, noise(z/vec2(260., 44.), t*.10) + .4*noise(z/vec2(90., 20.), t*.2));
+  }
+  phloOut = vec4(clamp(h, -4., 4.), clamp(u, -2., 2.), clamp(f, 0., 1.25), max(c.a - uDt*.15, cover));
+}`;
+  SOURCES["water-slope"] = () =>
+    HEAD +
+    enc() +
+    `
+uniform sampler2D uPrev; uniform vec2 uTexel; uniform float uCell;
+float at(vec2 o){ return texture(uPrev, vUv + o*uTexel).r; }
+void main(){
+  float l = at(vec2(-1., 0.)), r = at(vec2(1., 0.)), b = at(vec2(0., -1.)), a = at(vec2(0., 1.)), c = at(vec2(0.)), d = at(vec2(-1.)) + at(vec2(1.)) + at(vec2(-1., 1.)) + at(vec2(1., -1.));
+  phloOut = vec4(4.6*vec2(r - l, a - b)/(2.*uCell), 2.2*((l + r + a + b)*.5 + d*.25 - 3.*c)/(uCell*uCell), 1.);
+}`;
+
+  // The same noise as in the shaders, so the script knows where the waterline is.
+  const hash = (x, y) => {
+    let h =
+      Math.imul(x, 0x9e3779b1) ^ ((Math.imul(y, 0x85ebca77) + (x << 7)) | 0);
+    h ^= h >>> 15;
+    h = Math.imul(h, 0x2c1b3c6d);
+    h ^= h >>> 12;
+    h = Math.imul(h, 0x297a2d39);
+    return (h ^ (h >>> 15)) >>> 0;
+  };
+  const h21 = (x, y) => (hash(Math.floor(x), Math.floor(y)) >>> 8) / 16777215;
+  function noise2(x, y, w) {
+    const i = Math.floor(x),
+      j = Math.floor(y),
+      f = x - i,
+      g = y - j,
+      s = (t) => t * t * t * (t * (t * 6 - 15) + 10),
+      u = s(f),
+      v = s(g);
+    const dot = (a, b, dx, dy) => {
+      const h = hash(a, b),
+        t = (h & 0xffff) * 9.58738e-5 + w * (0.55 + (0.9 * (h >>> 16)) / 65535);
+      return Math.cos(t) * dx + Math.sin(t) * dy;
+    };
+    return (
+      1.45 *
+      lerp(
+        lerp(dot(i, j, f, g), dot(i + 1, j, f - 1, g), u),
+        lerp(dot(i, j + 1, f, g - 1), dot(i + 1, j + 1, f - 1, g - 1), u),
+        v,
+      )
+    );
+  }
+
+  class WaterSim {
+    constructor() {
+      this.a = this.b = this.slope = null;
+      this.owed = 0;
+      this.rain = 0;
+      this.drops = [];
+      this.rings = [];
+      this.done = new WeakSet();
+      this.r = rng(91);
+      this.warm = true;
+    }
+    fit(b) {
+      const cell = clamp(Math.sqrt((b.W * b.H) / 62000), 1.8, 6),
+        w = Math.max(8, Math.ceil(b.W / cell)),
+        h = Math.max(8, Math.ceil(b.H / cell));
+      this.cell = b.W / w;
+      if (this.a && this.a.w === w && this.a.h === h) return;
+      const old = this.a;
+      drop(this.b);
+      drop(this.slope);
+      this.a = target(w, h, "rgba");
+      this.b = target(w, h, "rgba");
+      this.slope = target(w, h, "rgba");
+      if (old) {
+        use("copy");
+        tex(0, "uPrev", old.tex);
+        into(this.a);
+        drop(old);
+      }
+    }
+    plan(b) {
+      // the swell, the current and the tide, from the element's CSS
+      const P = b.P,
+        f = b.from,
+        side = f < 4,
+        dir = side ? b.dir : [0.8, 0.6],
+        base = Math.atan2(dir[1], dir[0]);
+      if (!this.wave) this.wave = new Float32Array(28);
+      WAVES.forEach(([len, off, m], i) => {
+        const k = 6.28319 / (len * P.scale),
+          a = base + off * (side ? 0.36 : 1);
+        this.wave.set(
+          [
+            Math.cos(a) * k,
+            Math.sin(a) * k,
+            5.2 * Math.sqrt(len * P.scale) * k,
+            m * P.scale,
+          ],
+          i * 4,
+        );
+      });
+      const S = (this.span =
+          f === 2 || f === 3 || f === 6
+            ? b.w
+            : f > 3
+              ? Math.min(b.w, b.h) / 2
+              : b.h),
+        side2 = f === 2 || f === 3 || f === 6 ? b.h : b.w,
+        px = clamp(Math.min(S * 0.24, side2 * 0.45), 4, 170);
+      const shore = P.fill < 0.999 || f === 5;
+      this.tide = [
+        P.fill * (f === 5 ? 0.82 : 1),
+        px / S,
+        1 / clamp(2.9 + px * 0.046, 3, 8.8),
+        shore ? 1 : 0,
+      ];
+      const v = (side ? 30 : 7) * P.heat;
+      this.flow = [dir[0] * v, dir[1] * v];
+    }
+    inputs() {
+      gl.uniform4fv(at("uWave[0]"), this.wave);
+      f4("uTide", ...this.tide);
+      f2("uFlow", ...this.flow);
+    }
+    splash(x, y, r, s) {
+      [1, -0.85, 0.6, -0.35].forEach((k, i) =>
+        this.drops.push([i * 6, x, y, Math.max(r, this.cell * 1.7), s * k]),
+      );
+      this.rings.push({ x, y, s: (s * r * r) / 60, age: 0 });
+      if (this.rings.length > 14) this.rings.shift();
+    }
+    step(b, dt) {
+      if (!use("water-step") || !use("water-slope")) return false;
+      this.fit(b);
+      this.plan(b);
+      if (this.warm) {
+        this.warm = false;
+        dt = b.still ? 2.4 : 1.2;
+      }
+      // rain, and splashes asked for by script
+      this.rain +=
+        Math.min(dt, 0.1) *
+        b.P.sparks *
+        clamp((b.W * b.H) / 300000, 0.25, 3.2) *
+        0.75;
+      while (this.rain > 1) {
+        this.rain--;
+        const big = this.r() < 0.28;
+        this.splash(
+          this.r() * b.W,
+          this.r() * b.H,
+          big ? 13 : 6,
+          big ? 1 : 0.55,
+        );
+      }
+      for (const f of b.vit.flares)
+        if (!this.done.has(f)) {
+          this.done.add(f);
+          this.splash(
+            f.x * b.w + b.bleed[3],
+            (1 - f.y) * b.h + b.bleed[2],
+            f.r * 0.22,
+            1.1 * f.power,
+          );
+        }
+      this.owed += dt * 60;
+      let n = Math.floor(this.owed);
+      this.owed -= n;
+      n = Math.min(n, dt > 0.5 ? 150 : 4);
+      const box = new Float32Array(24),
+        by = new Float32Array(12),
+        drops = new Float32Array(32),
+        d = 1 / 60;
+      if (b.mask)
+        b.mask.items
+          .filter((i) => i.role === "solid" || i.role === "float")
+          .slice(0, 6)
+          .forEach((it, i) => {
+            const [x, y, w, h] = it.at,
+              m = 16;
+            box.set([x - m, b.H - y - h - m, x + w + m, b.H - y + m], i * 4);
+            by.set([it.dx / (n || 1), -it.dy / (n || 1)], i * 2);
+          });
+      for (let i = 0; i < n; i++) {
+        use("water-step");
+        b.uniforms(b.t - d * b.P.speed * (n - 1 - i));
+        this.inputs();
+        drops.fill(0);
+        let j = 0;
+        this.drops = this.drops.filter((q) => {
+          if (q[0]-- > 0 || j > 7) return true;
+          drops.set(q.slice(1), j++ * 4);
+          return false;
+        });
+        gl.uniform4fv(at("uDrop[0]"), drops);
+        gl.uniform4fv(at("uMvBox[0]"), box);
+        gl.uniform2fv(at("uMvBy[0]"), by);
+        f2("uTexel", 1 / this.a.w, 1 / this.a.h);
+        f1("uDt", d);
+        f1("uCell", this.cell);
+        tex(4, "uPrev", this.a.tex);
+        into(this.b);
+        [this.a, this.b] = [this.b, this.a];
+      }
+      use("water-slope");
+      b.uniforms(b.t);
+      f2("uTexel", 1 / this.a.w, 1 / this.a.h);
+      f1("uCell", this.cell);
+      tex(4, "uPrev", this.a.tex);
+      into(this.slope);
+      // the sun drifts by itself and follows the pointer
+      const v = b.vit.ptr,
+        t = b.t * 0.05,
+        home = [
+          b.W * (0.38 + 0.16 * Math.sin(t)),
+          b.H * (0.56 + 0.12 * Math.cos(t * 1.3)),
+        ],
+        s = this.sun || (this.sun = home.slice());
+      const to = v.power > 0.08 ? [v.x, v.y] : home,
+        k = 1 - Math.exp(-Math.min(dt, 0.1) * (v.power > 0.08 ? 3.2 : 0.7));
+      s[0] = lerp(s[0], to[0], k);
+      s[1] = lerp(s[1], to[1], k);
+      this.float(b, Math.min(dt, 0.05));
+      return true;
+    }
+    level(b, x, y, t) {
+      // how deep the water is at a point, in px, and how fast the waterline moves there
+      if (!this.tide[3]) return [400, 0];
+      const [lv, reach, rate] = this.tide,
+        S = this.span,
+        bx = (x - b.bleed[3]) / b.w,
+        by = (y - b.bleed[2]) / b.h,
+        f = b.from;
+      const g =
+        f === 0
+          ? by
+          : f === 1
+            ? 1 - by
+            : f === 3
+              ? 1 - bx
+              : f === 5
+                ? Math.hypot((bx - 0.5) * b.w, (by - 0.5) * b.h) / S
+                : f === 4
+                  ? clamp(
+                      Math.min(
+                        bx * b.w,
+                        (1 - bx) * b.w,
+                        by * b.h,
+                        (1 - by) * b.h,
+                      ) / S,
+                      0,
+                      1,
+                    )
+                  : bx;
+      const px = Math.max(reach * S, 4),
+        high = (t) => {
+          let L = -9;
+          for (let i = 0; i < 3; i++) {
+            const ph = t * rate + (i === 2 ? 0.23 : i * 0.5) + 40,
+              k = Math.floor(ph),
+              u = ph - k,
+              z = clamp((u - 0.36) / 0.64, 0, 1),
+              up =
+                u < 0.36
+                  ? 1 - Math.pow(1 - u / 0.36, 2.2)
+                  : 1 - z * z * (3 - 2 * z);
+            const qx = x / (px * 2.6 + 14) + k * 7.31 + i * 3.17,
+              qy = y / (px * 2.6 + 14) + k * 2.77;
+            L = Math.max(
+              L,
+              lv +
+                reach *
+                  ((i === 2 ? -0.62 : 0) +
+                    up * (0.45 + 0.95 * h21(k, i + 3)) -
+                    0.55 +
+                    0.42 * noise2(qx, qy, t * 0.16) +
+                    0.13 * noise2(qx * 2.9, qy * 2.9, t * 0.3)),
+            );
+          }
+          return L;
+        };
+      const L = high(t);
+      return [(L - g) * S, clamp((L - high(t - 0.05)) * S * 20, -420, 420)];
+    }
+    float(b, dt) {
+      // children marked .phlo-float ride the waves and strand on the beach
+      if (b.still) return b.moor();
+      const items = b.mask
+        ? b.mask.items.filter((i) => i.role === "float" && i.at)
+        : [];
+      for (const r of this.rings) r.age += dt;
+      this.rings = this.rings.filter((r) => r.age < 4);
+      const dir = b.from < 4 ? b.dir : [0, 0],
+        c = 29 * this.cell;
+      for (let i = 0; i < items.length; i++)
+        for (let j = 0; j < i; j++) {
+          // afloat, they bump into each other
+          const a = items[i],
+            z = items[j];
+          if (!a.swim || !z.swim) continue;
+          const [ax, ay, aw, ah] = a.at,
+            [zx, zy, zw, zh] = z.at,
+            dx = ax + aw / 2 - zx - zw / 2,
+            dy = ay + ah / 2 - zy - zh / 2;
+          const ox = (aw + zw) / 2 + 5 - Math.abs(dx),
+            oy = (ah + zh) / 2 + 5 - Math.abs(dy);
+          if (ox <= 0 || oy <= 0) continue;
+          const f = Math.min(ox, oy, 30) * 46 * dt,
+            sx = ox < oy ? Math.sign(dx || 1) * f : 0,
+            sy = ox < oy ? 0 : -Math.sign(dy || 1) * f;
+          a.swim.vx += sx;
+          a.swim.vy += sy;
+          z.swim.vx -= sx;
+          z.swim.vy -= sy;
+        }
+      for (const it of items) {
+        const s =
+            it.swim ||
+            (it.swim = { x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, up: 0 }),
+          held = it.el.matches(":active, .phlo-held");
+        const px = it.at[0] + it.at[2] / 2,
+          py = b.H - it.at[1] - it.at[3] / 2,
+          [depth, run] = this.level(b, px, py, b.t),
+          wet = this.tide[3] ? clamp((depth - 4) / 24, 0, 1) : 1;
+        let gx = 0,
+          gy = 0,
+          h = 0;
+        for (let i = 0; i < 5; i++) {
+          const [kx, ky, w, m] = this.wave.subarray(i * 4, i * 4 + 4),
+            a = kx * px + ky * py - w * b.t + i * 1.9,
+            q = m * Math.cos(a);
+          gx += q * kx;
+          gy += q * ky;
+          h += m * Math.sin(a);
+        }
+        for (const r of this.rings) {
+          const X = px - r.x,
+            Y = py - r.y,
+            d = Math.hypot(X, Y) || 1,
+            z = (d - c * r.age) / 26,
+            m =
+              ((r.s * Math.exp(-z * z) * Math.exp(-r.age)) /
+                Math.sqrt(1 + d / 60)) *
+              0.09 *
+              z;
+          gx -= (m * X) / d;
+          gy -= (m * Y) / d;
+        }
+        const drift = [
+            this.flow[0] * 0.5 + dir[0] * run * 0.8,
+            this.flow[1] * 0.5 + dir[1] * run * 0.8,
+          ],
+          grip = wet * 2.4 + (1 - wet) * 9;
+        s.vx +=
+          ((drift[0] * wet - s.vx) * grip - gx * 1500 * wet - s.x * 1.5 * wet) *
+          dt;
+        s.vy +=
+          ((drift[1] * wet - s.vy) * grip - gy * 1500 * wet - s.y * 1.5 * wet) *
+          dt;
+        s.vr +=
+          ((gx * 60 - gy * 34 + s.vx * 0.05) * wet -
+            s.r * 5 * wet -
+            s.vr * (wet * 1.7 + (1 - wet) * 9)) *
+          dt *
+          3;
+        if (held) s.vx = s.vy = 0;
+        s.x = clamp(s.x + s.vx * dt, -160, 160);
+        s.y = clamp(s.y + s.vy * dt, -160, 160);
+        s.r = clamp(s.r + s.vr * dt, -24, 24);
+        s.up = lerp(s.up, wet, 1 - Math.exp(-dt * 5));
+        const st = it.el.style;
+        st.translate = `${s.x.toFixed(2)}px ${(-s.y - s.up * (3 + h * 0.5)).toFixed(2)}px`;
+        st.rotate = s.r.toFixed(2) + "deg";
+        st.scale = (1 + s.up * (0.025 + h * 0.006)).toFixed(4);
+      }
+    }
+    bind(b) {
+      tex(4, "uState", this.a.tex);
+      tex(5, "uSlope", this.slope.tex);
+      f2("uSun", ...(this.sun || [0, 0]));
+      f1("uCell", this.cell);
+      this.inputs();
+    }
+    free() {
+      drop(this.a);
+      drop(this.b);
+      drop(this.slope);
+      this.a = this.b = this.slope = null;
+    }
+  }
+  SIMS.water = WaterSim;
+
   /* ───────────────────────── 7  Masks ───────────────────────── */
   // Children of a burning element can take part. The kit reads their shape from the DOM:
   //   .phlo-fuel   burns (red channel)        .phlo-break  stays calm behind it (green)
-  //   .phlo-solid  fire flows around it       .phlo-etch   pressed into the surface (both blue)
+  //   .phlo-solid  fire or water flows around it   .phlo-etch   pressed into the surface, or lying under it
+  //   .phlo-float  drifts on water
 
-  const ROLES = { fuel: "#f00", break: "#0f0", solid: "#00f", etch: "#00f" };
+  const ROLES = {
+    fuel: "#f00",
+    break: "#0f0",
+    solid: "#00f",
+    etch: "#00f",
+    float: "#f00",
+  };
   const ROLE_CSS = Object.keys(ROLES)
     .map((r) => ".phlo-" + r)
     .join();
@@ -1406,6 +1990,7 @@ void main(){
           return {
             el,
             role,
+            swim: prev && prev.swim,
             radius: cornerOf(cs, el),
             glyphs: boxed ? null : this.letters(el),
             dx: 0,
@@ -1475,11 +2060,12 @@ void main(){
       }
       if (sig === this.sig) return;
       this.sig = sig;
-      const k = Math.min(
-          window.devicePixelRatio || 1,
-          2,
-          2048 / Math.max(b.W, b.H),
-        ),
+      const fine = this.items.some(
+        (i) => i.role === "etch" || i.role === "fuel" || i.role === "solid",
+      ); // only drawn shapes need sharp edges
+      const k = fine
+          ? Math.min(window.devicePixelRatio || 1, 2, 2048 / Math.max(b.W, b.H))
+          : Math.min(0.5, 1024 / Math.max(b.W, b.H)),
         cv = this.cv,
         cx = this.cx;
       const w = Math.max(1, Math.round(b.W * k)),
@@ -1496,7 +2082,8 @@ void main(){
       cx.globalCompositeOperation = "lighter";
       let big = 0;
       for (const it of this.items) {
-        cx.fillStyle = ROLES[it.role];
+        cx.fillStyle =
+          it.role === "solid" && b.name === "water" ? "#f00" : ROLES[it.role];
         const [x, y, iw, ih] = it.at;
         if (it.glyphs)
           for (const g of it.glyphs) {
@@ -1546,7 +2133,12 @@ void main(){
         this.tmp = target(sw, sh, "rgba");
       }
       if (use("blur")) {
-        f3("uSigma", 2, 7, clamp(big * 0.022, 0.9, 5));
+        f3(
+          "uSigma",
+          b.name === "water" ? 3.6 : 2,
+          7,
+          clamp(big * 0.022, 0.9, 5),
+        );
         for (let i = 0; i < 2; i++) {
           f2("uStep", 1 / sw, 0);
           tex(0, "uPrev", i ? this.soft.tex : this.raw);
@@ -1834,6 +2426,8 @@ void main(){
       if (name !== this.name) {
         if (this.void) this.back();
         this.placed = "";
+        this.tag(name);
+        if (this.mask) this.mask.sig = "";
         this.name = name;
         this.palText = null;
         this.drawn = "";
@@ -1881,6 +2475,25 @@ void main(){
       }
       this.place();
       return true;
+    }
+
+    tag(name) {
+      // lets CSS know which effect is running: phlo-now-water
+      const c = this.host.classList;
+      if (this.name !== "none") c.remove("phlo-now-" + this.name);
+      if (name !== "none") c.add("phlo-now-" + name);
+      this.moor();
+    }
+
+    moor() {
+      // children that floated about go back to their places
+      if (this.mask)
+        for (const i of this.mask.items)
+          if (i.swim) {
+            i.swim = null;
+            for (const p of ["translate", "rotate", "scale"])
+              i.el.style.removeProperty(p);
+          }
     }
 
     place() {
@@ -2093,20 +2706,60 @@ void main(){
       // no WebGL: a still picture in the right colours
       const c = this.canvas,
         x = this.ctx,
-        key = this.palText + this.W + this.H;
+        w = this.w,
+        h = this.h,
+        f = this.from,
+        fill = clamp(this.P.fill, 0, 1),
+        sea = this.name === "water",
+        tide = sea && fill < 0.999;
+      const key = [this.name, this.palText, this.W, this.H, f, fill].join();
       if (key === this.drawn) return;
       this.drawn = key;
       c.width = Math.max(1, Math.round(this.W / 2));
       c.height = Math.max(1, Math.round(this.H / 2));
+      x.scale(0.5, 0.5);
+      x.translate(this.bleed[3], this.bleed[0]);
       const p = ramp(this.palText),
-        col = (i) => `rgb(${p[i * 4]},${p[i * 4 + 1]},${p[i * 4 + 2]})`;
-      const g = x.createLinearGradient(0, c.height, 0, 0);
-      g.addColorStop(0, col(200));
-      g.addColorStop(0.35, col(130));
-      g.addColorStop(0.75, col(60));
-      g.addColorStop(1, col(10));
+        col = (i) => `rgb(${p[i * 4]},${p[i * 4 + 1]},${p[i * 4 + 2]})`,
+        reach = tide ? fill : 1;
+      const g = x.createLinearGradient(
+        ...(f === 1
+          ? [0, 0, 0, h]
+          : f === 2 || (tide && f > 3)
+            ? [0, 0, w, 0]
+            : f === 3
+              ? [w, 0, 0, 0]
+              : [0, h, 0, 0]),
+      );
+      const stops = tide
+        ? [
+            [0, 45],
+            [0.6, 100],
+            [0.93, 160],
+            [0.96, 222],
+            [1, 222],
+          ]
+        : sea
+          ? [
+              [0, 45],
+              [1, 160],
+            ]
+          : [
+              [0, 200],
+              [0.35, 130],
+              [0.75, 60],
+              [1, 10],
+            ];
+      for (const [at, i] of stops) g.addColorStop(at * reach, col(i));
+      x.beginPath();
+      if (x.roundRect)
+        x.roundRect(0, 0, w, h, Math.min(this.radius, w / 2, h / 2));
+      else x.rect(0, 0, w, h);
+      x.clip();
       x.fillStyle = g;
-      x.fillRect(0, 0, c.width, c.height);
+      if (!tide) x.fillRect(0, 0, w * fill, h);
+      else if (f < 2) x.fillRect(0, f ? 0 : h * (1 - fill), w, h * fill);
+      else x.fillRect(f === 3 ? w * (1 - fill) : 0, 0, w * fill, h);
       c.style.opacity = "1";
     }
 
@@ -2122,6 +2775,7 @@ void main(){
 
     douse() {
       // --phlo went back to none
+      this.tag("none");
       this.name = "none";
       this.host.classList.remove("phlo-live");
       this.lit = false;
@@ -2138,6 +2792,7 @@ void main(){
       seen.unobserve(this.host);
       sized.unobserve(this.host);
       burners.delete(this.host);
+      this.tag("none");
       if (this.sim) this.sim.free();
       if (this.mask) this.mask.free();
       if (this.canvas) this.canvas.remove();
@@ -2359,7 +3014,7 @@ ${Object.keys(EFFECTS)
   .join("\n")}
   :where(.phlo-on) { position: relative; isolation: isolate; }
   :where(.phlo-on-void) { position: relative; background: transparent; }
-  .phlo-live .phlo-etch, .phlo-live .phlo-solid:not(.phlo-box, button, a, input) { color: transparent !important; }
+  .phlo-live:is(.phlo-now-plasma, .phlo-now-water) .phlo-etch, .phlo-live.phlo-now-inferno .phlo-solid:not(.phlo-box, button, a, input) { color: transparent !important; }
   @media (forced-colors: active) { .phlo-canvas { display: none !important; } .phlo-live .phlo-etch, .phlo-live .phlo-solid { color: CanvasText !important; } }
 }`;
   }
@@ -2503,7 +3158,7 @@ ${Object.keys(EFFECTS)
   }
 
   const Phlogiston = {
-    version: "1.0.0",
+    version: "1.1.0",
     /** Set elements alight. target: selector, element or list. options: an effect name, or { effect, palette, heat, … } */
     attach(target, options = {}) {
       const o = typeof options === "string" ? { effect: options } : options;

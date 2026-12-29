@@ -2,6 +2,7 @@ export type PhloEffect =
   | "fire"
   | "inferno"
   | "plasma"
+  | "water"
   | "lava"
   | "magma"
   | "arc"
@@ -31,6 +32,10 @@ export type PhloPalette =
   | "vga"
   | "aurora"
   | "solar"
+  | "sea"
+  | "sunset"
+  | "lagoon"
+  | "mercury"
   | "mono"
   | (string & {});
 

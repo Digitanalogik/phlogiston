@@ -1,6 +1,6 @@
 # Phlogiston
 
-Fire and plasma that live inside HTML elements. One file, no dependencies.
+Fire, plasma and water that live inside HTML elements. One file, no dependencies.
 
 ```html
 <script src="phlogiston.js" defer></script>
@@ -32,29 +32,29 @@ All four set the same CSS property, `--phlo`. Elements that are added later are 
 
 ## Effects
 
-`fire`, `inferno` (a fluid simulation), `plasma`, `lava`, `magma`, `arc`, `aurora`, `corona`, or `none`.
+`fire`, `inferno` (a fluid simulation), `plasma`, `water` (waves, ripples and a tide), `lava`, `magma`, `arc`, `aurora`, `corona`, or `none`.
 
 ## Properties
 
-| Property            | What it does                              | Values                                                         |
-| ------------------- | ----------------------------------------- | -------------------------------------------------------------- |
-| `--phlo`            | The effect                                | see above                                                      |
-| `--phlo-palette`    | The colours                               | a name, a temperature (`1900k`) or a list (`#000, #06f, #fff`) |
-| `--phlo-from`       | Where it is fed                           | `bottom` `top` `left` `right` `edges` `center` `all` `text`    |
-| `--phlo-heat`       | Energy                                    | 0 to 2, normally 1                                             |
-| `--phlo-speed`      | How fast time runs                        | 0 to 8, normally 1                                             |
-| `--phlo-scale`      | Size of the features                      | 0.1 to 12, normally 1                                          |
-| `--phlo-spread`     | How much of the element is awake          | 1 everywhere, 0 only hotspots and pointer                      |
-| `--phlo-fill`       | Progress, from the left                   | 0 to 1                                                         |
-| `--phlo-glass`      | Thick glass in front                      | 0 to 1                                                         |
-| `--phlo-bleed`      | How far it may reach outside the element  | px, as in `40px 12px 0`                                        |
-| `--phlo-touch`      | Response to the pointer                   | 0 to 3, normally 1                                             |
-| `--phlo-calm`       | Strength of firebreaks                    | 0 to 1                                                         |
-| `--phlo-sparks`     | Sparks above flames                       | 0 to 4, normally 1                                             |
-| `--phlo-pixel`      | Size of one drawn pixel, for a retro look | 1 to 64                                                        |
-| `--phlo-colors`     | A limited palette                         | 0 for no limit, or 64, 216, 4096                               |
-| `--phlo-resolution` | Render density                            | 0.1 to 3, normally 1                                           |
-| `--phlo-seed`       | A different, repeatable variation         | any number                                                     |
+| Property            | What it does                                                  | Values                                                         |
+| ------------------- | ------------------------------------------------------------- | -------------------------------------------------------------- |
+| `--phlo`            | The effect                                                    | see above                                                      |
+| `--phlo-palette`    | The colours                                                   | a name, a temperature (`1900k`) or a list (`#000, #06f, #fff`) |
+| `--phlo-from`       | Where it is fed                                               | `bottom` `top` `left` `right` `edges` `center` `all` `text`    |
+| `--phlo-heat`       | Energy                                                        | 0 to 2, normally 1                                             |
+| `--phlo-speed`      | How fast time runs                                            | 0 to 8, normally 1                                             |
+| `--phlo-scale`      | Size of the features                                          | 0.1 to 12, normally 1                                          |
+| `--phlo-spread`     | How much of the element is awake                              | 1 everywhere, 0 only hotspots and pointer                      |
+| `--phlo-fill`       | Progress, from the left. For water, how far the tide comes in | 0 to 1                                                         |
+| `--phlo-glass`      | Thick glass in front                                          | 0 to 1                                                         |
+| `--phlo-bleed`      | How far it may reach outside the element                      | px, as in `40px 12px 0`                                        |
+| `--phlo-touch`      | Response to the pointer                                       | 0 to 3, normally 1                                             |
+| `--phlo-calm`       | Strength of firebreaks                                        | 0 to 1                                                         |
+| `--phlo-sparks`     | Sparks above flames, raindrops on water                       | 0 to 4, normally 1                                             |
+| `--phlo-pixel`      | Size of one drawn pixel, for a retro look                     | 1 to 64                                                        |
+| `--phlo-colors`     | A limited palette                                             | 0 for no limit, or 64, 216, 4096                               |
+| `--phlo-resolution` | Render density                                                | 0.1 to 3, normally 1                                           |
+| `--phlo-seed`       | A different, repeatable variation                             | any number                                                     |
 
 The number properties are real, typed CSS properties, so transitions, `calc()`, media queries and `:hover` all work:
 
@@ -69,18 +69,19 @@ The number properties are real, typed CSS properties, so transitions, `calc()`, 
 }
 ```
 
-Palettes: `wood` `coal` `lithium` `strontium` `sodium` `boron` `copper` `indium` `cesium` `potassium` `neon` `argon` `krypton` `xenon` `radon` `hydrogen` `titanium` `workbench` `vga` `aurora` `solar` `mono`.
+Palettes: `wood` `coal` `lithium` `strontium` `sodium` `boron` `copper` `indium` `cesium` `potassium` `neon` `argon` `krypton` `xenon` `radon` `hydrogen` `titanium` `workbench` `vga` `aurora` `solar` `mono`, and for water `sea` `sunset` `lagoon` `mercury`.
 
 ## Deciding where it burns
 
 Give children of a burning element a role with a class:
 
-| Class         | Meaning                                                          |
-| ------------- | ---------------------------------------------------------------- |
-| `.phlo-break` | The effect stays calm behind this child, so text stays readable  |
-| `.phlo-fuel`  | This child burns                                                 |
-| `.phlo-solid` | `inferno` only: flames flow around it and heat it until it glows |
-| `.phlo-etch`  | `plasma` only: the text is pressed into the surface as glass     |
+| Class         | Meaning                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------- |
+| `.phlo-break` | The effect stays calm behind this child, so text stays readable. A tide flows around it                 |
+| `.phlo-fuel`  | This child burns                                                                                        |
+| `.phlo-solid` | `inferno`: flames flow around it and heat it until it glows. `water`: waves bounce off it               |
+| `.phlo-etch`  | `plasma`: the text is pressed into the surface as glass. `water`: it lies on the floor, under the waves |
+| `.phlo-float` | `water` only: drifts, rocks and strands on the beach                                                    |
 
 Letters are used as shapes when the child has no background of its own. Add `.phlo-box` to use its box instead.
 
@@ -93,6 +94,27 @@ h1 {
   --phlo-bleed: 60px 20px 8px;
 }
 ```
+
+## Water
+
+By default the element is open water, seen from above. Touch it, and ripples spread. Give it a side and a `--phlo-fill` below 1, and it becomes a tide that washes over the element's own background:
+
+```css
+#background {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: #b98348; /* the sand */
+  --phlo: water;
+  --phlo-palette: sunset;
+  --phlo-from: top; /* where the waves come from */
+  --phlo-fill: 0.5; /* where the shoreline lies */
+}
+```
+
+That replaces a looping background video. `sea-background.html` is a complete page that does it. A side with `--phlo-fill: 1` gives a stream that flows away from that side.
+
+The kit moves `.phlo-float` children with the CSS properties `translate`, `rotate` and `scale`. Place them with `left` and `top`, margins or a grid, not with `transform`.
 
 ## Script
 
@@ -112,6 +134,8 @@ Phlogiston.play();
 Phlogiston.palette("brand", ["#001", "#7a00ff", "#ffd0f0"]);
 Phlogiston.config({ quality: "auto", maxDpr: 2 });
 ```
+
+In a project with a bundler, write `import './phlogiston.js'` once. It sets the global `Phlogiston`, and `phlogiston.d.ts` gives it types.
 
 ## Your own effect
 
@@ -134,7 +158,7 @@ Then use `--phlo: rings`. Ready to use inside it: `pal(x)`, `noise(p, t)`, `fbm(
 
 - The whole page shares one WebGL context, so the number of elements is not limited by the browser's context limit.
 - Off screen, nothing runs. On screen, resolution drops if the frame rate does.
-- With `prefers-reduced-motion`, each effect is a single still picture.
+- With `prefers-reduced-motion`, each effect is a single still picture, and floating children stay where you put them.
 - Without WebGL 2, elements get a still gradient in the same colours.
 - The kit adds one hidden canvas as the last child of each element, and gives the element `position: relative` and `isolation: isolate` unless your CSS sets them. If you rely on `:last-child` inside such an element, count the canvas.
 - `<input>`, `<img>` and other elements that cannot hold children work too. Their canvas sits just before them.
