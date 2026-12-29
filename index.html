@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="A gallery of interactive Phlogiston effects: starter, fog, gold and water."
+      content="A gallery of interactive Phlogiston effects: starter, fog, gold, water, stars and space."
     />
     <title>Phlogiston — Effects gallery</title>
     <script src="phlogiston.js" defer></script>
@@ -262,6 +262,25 @@
         background: linear-gradient(#21334f 0 45%, #b98348 45% 52%, #4c2d25 52%);
         color: #fff4e0;
       }
+      .preview--stars {
+        --phlo: stars;
+        --phlo-speed: 1.5;
+        color: #fff;
+      }
+      .preview--stars .preview-word {
+        font-size: clamp(72px, 8vw, 100px); /* a word written in stars needs room */
+      }
+      .preview--space {
+        --phlo: space;
+        --phlo-palette: hubble;
+        --phlo-from: left;
+        --phlo-seed: 7;
+        color: #000;
+      }
+      .preview--space .preview-kicker,
+      .preview--space .preview-caption {
+        color: #f4f1e9;
+      }
       .card-copy {
         display: flex;
         flex: 1;
@@ -396,10 +415,10 @@
         <p class="eyebrow">A tiny collection of big feelings</p>
         <h1 id="page-title">Make something <em>move.</em></h1>
         <p class="lede">
-          Four complete Phlogiston experiments. Pick one, move your pointer,
+          Six complete Phlogiston experiments. Pick one, move your pointer,
           and see what happens.
         </p>
-        <p class="count"><span>04</span> interactive demos</p>
+        <p class="count"><span>06</span> interactive demos</p>
       </section>
       <section class="gallery" aria-labelledby="gallery-title">
         <div class="section-heading">
@@ -529,6 +548,70 @@
                 </p>
                 <span class="card-action">
                   Try the water <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="star-field.html"
+              aria-label="Open the Star field demo"
+            >
+              <div
+                class="preview preview--stars"
+                data-phlo="stars"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Flight</span>
+                <span class="preview-word phlo-fuel">HELLO</span>
+                <span class="preview-caption phlo-break">
+                  Steer with your pointer
+                </span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Stars</span>
+                  <span class="card-number">05</span>
+                </div>
+                <h3>A flight through the stars</h3>
+                <p>
+                  A title written in stars, and a button that goes to warp speed.
+                </p>
+                <span class="card-action">
+                  Try the stars <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="deep-space.html"
+              aria-label="Open the Deep space demo"
+            >
+              <div
+                class="preview preview--space"
+                data-phlo="space"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Nebula</span>
+                <span class="preview-word phlo-solid">SPACE</span>
+                <span class="preview-caption phlo-break">
+                  Bend the light
+                </span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Space</span>
+                  <span class="card-number">06</span>
+                </div>
+                <h3>A nebula, a galaxy, a black hole</h3>
+                <p>
+                  Clouds lit by a star, and letters that stand in its way.
+                </p>
+                <span class="card-action">
+                  Try the nebula <span aria-hidden="true">↗</span>
                 </span>
               </div>
             </a>
