@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gold nameplate</title>
+    <script src="phlogiston.js" defer></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        padding: 32px;
+        background: #0a2c52;
+        font:
+          18px/1.4 system-ui,
+          sans-serif;
+      }
+
+      /* A plate of gold. The pointer is the lamp. */
+      .plate {
+        --phlo: gold;
+        --phlo-finish: satin; /* mirror, brushed, spun, hammered or leaf */
+        --phlo-palette: gold; /* rose, silver, titanium, or a list of your own colours */
+        --phlo-bleed: 14px 30px 60px; /* room for its shadow */
+        border: 18px double transparent; /* the border-style shapes the edge: try dotted, ridge or inset */
+        border-radius: 34px;
+        background: #d9a62a;
+        color: #2a1300; /* what shows without WebGL */
+        width: min(100%, 940px);
+        padding: clamp(26px, 6vw, 64px) 24px;
+        text-align: center;
+      }
+      .plate h1 {
+        margin: 0;
+        font-size: clamp(42px, 11vw, 128px);
+        font-weight: 900;
+        line-height: 1;
+        letter-spacing: -0.02em;
+      }
+      .plate p {
+        margin: 18px 0 0;
+        font-size: clamp(17px, 2.6vw, 27px);
+        font-weight: 800;
+      }
+
+      /* A button that really presses in. */
+      .plate button {
+        --phlo: gold;
+        --phlo-palette: rose;
+        --phlo-depth: 1.2;
+        --phlo-bleed: 6px 14px 22px;
+        transition: --phlo-depth 0.12s;
+        appearance: none;
+        border: 0;
+        border-radius: 18px;
+        margin-top: 34px;
+        height: 72px;
+        padding: 0 34px;
+        font:
+          900 22px/1 system-ui,
+          sans-serif;
+        color: inherit;
+        background: #e29f7c;
+        cursor: pointer;
+      }
+      .plate button:active {
+        --phlo-depth: -1;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="plate">
+      <h1 class="phlo-solid">Your Name</h1>
+      <p class="phlo-etch">What you do, engraved</p>
+      <button class="phlo-solid" id="hello" type="button">Say hello</button>
+    </main>
+    <script>
+      // On a phone, the first tap also lets the light follow the way the phone is tilted.
+      document
+        .getElementById("hello")
+        .addEventListener("click", () => Phlogiston.tilt(), { once: true });
+      document.addEventListener("touchstart", () => {}, { passive: true }); // lets :active work in Safari on a phone
+    </script>
+  </body>
+</html>
