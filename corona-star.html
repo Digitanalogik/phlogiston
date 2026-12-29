@@ -31,9 +31,11 @@
         --phlo-palette: solar;
         --phlo-from: edges;
         --phlo-heat: 1.2;
-        /* Room for the corona to breathe: without bleed the disc shrinks
-           and the glow has nowhere to fall away into. */
-        --phlo-bleed: clamp(40px, 12vw, 120px);
+        /* Room for the corona to breathe: the glow fades over
+           max(bleed, disc radius / 2), so the bleed must be at
+           least a quarter of the element width or the canvas
+           cuts the corona off at a square edge. */
+        --phlo-bleed: max(48px, min(18vw, 140px));
         width: min(72vw, 520px);
         aspect-ratio: 1;
         border-radius: 50%;

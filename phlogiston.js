@@ -4731,9 +4731,30 @@ void main(){
       const bleed = get("-bleed") || "0";
       if (bleed !== this.bleedText) {
         this.bleedText = bleed;
-        const v = bleed
-          .split(/\s+/)
-          .map((x) => Math.max(0, parseFloat(x) || 0));
+        // Custom properties come back unresolved, so clamp()/calc()/vw
+        // must be measured, not split apart by whitespace. Split only
+        // outside parentheses, then measure each length on a probe.
+        const parts = [];
+        let depth = 0,
+          cur = "";
+        for (const ch of bleed) {
+          if (ch === "(") depth++;
+          else if (ch === ")") depth--;
+          if (/\s/.test(ch) && depth === 0) {
+            if (cur) parts.push(cur);
+            cur = "";
+          } else cur += ch;
+        }
+        if (cur) parts.push(cur);
+        const v = parts.map((x) => {
+          if (/^-?\d*\.?\d+$/.test(x)) return Math.max(0, parseFloat(x));
+          const probe = document.createElement("div");
+          probe.style.cssText = "position:absolute;visibility:hidden;width:" + x;
+          document.body.appendChild(probe);
+          const px = probe.offsetWidth;
+          probe.remove();
+          return Math.max(0, px);
+        });
         this.bleed = [v[0], v[1] ?? v[0], v[2] ?? v[0], v[3] ?? v[1] ?? v[0]]; // top right bottom left
       }
       this.W = w + this.bleed[1] + this.bleed[3];
