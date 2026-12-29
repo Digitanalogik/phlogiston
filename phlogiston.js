@@ -4588,7 +4588,7 @@ void main(){
       this.seen = false;
       this.w = this.h = 0;
       this.bleed = [0, 0, 0, 0];
-      this.bleedText = null;
+      this.bleedKey = this.bleedText = null;
       this.palText = null;
       this.palA = this.palB = null;
       this.palMix = 0;
@@ -4728,9 +4728,12 @@ void main(){
       this.dir =
         f === 1 ? [0, -1] : f === 2 ? [1, 0] : f === 3 ? [-1, 0] : [0, 1];
 
-      const bleed = get("-bleed") || "0";
-      if (bleed !== this.bleedText) {
-        this.bleedText = bleed;
+      // vw, vh and em follow the window and the element's text size, so a
+      // change in either means measuring again.
+      const bleed = get("-bleed") || "0",
+        bleedKey = [bleed, innerWidth, innerHeight, cs.fontSize].join();
+      if (bleedKey !== this.bleedKey) {
+        this.bleedKey = bleedKey;
         // Custom properties come back unresolved, so clamp()/calc()/vw
         // must be measured, not split apart by whitespace. Split only
         // outside parentheses, then measure each length on a probe.
@@ -4747,15 +4750,16 @@ void main(){
         }
         if (cur) parts.push(cur);
         const v = parts.map((x) => {
-          if (/^-?\d*\.?\d+$/.test(x)) return Math.max(0, parseFloat(x));
+          if (/^-?\d*\.?\d+(px)?$/.test(x)) return Math.max(0, parseFloat(x));
           const probe = document.createElement("div");
-          probe.style.cssText = "position:absolute;visibility:hidden;width:" + x;
+          probe.style.cssText = `all:initial;position:absolute;visibility:hidden;font-size:${cs.fontSize};width:${x}`;
           document.body.appendChild(probe);
           const px = probe.offsetWidth;
           probe.remove();
           return Math.max(0, px);
         });
         this.bleed = [v[0], v[1] ?? v[0], v[2] ?? v[0], v[3] ?? v[1] ?? v[0]]; // top right bottom left
+        this.bleedText = this.bleed.join(); // still pictures are drawn again only if the pixels changed
       }
       this.W = w + this.bleed[1] + this.bleed[3];
       this.H = h + this.bleed[0] + this.bleed[2];
