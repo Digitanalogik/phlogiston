@@ -22,6 +22,22 @@
           sans-serif;
       }
 
+      .back-link {
+        position: fixed;
+        top: 24px;
+        left: 24px;
+        z-index: 2;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        text-decoration: none;
+        text-shadow: 0 1px 8px #000;
+      }
+      .back-link:hover,
+      .back-link:focus-visible {
+        text-decoration: underline;
+      }
+
       /* A plate of gold. The pointer is the lamp. */
       .plate {
         --phlo: gold;
@@ -75,6 +91,7 @@
     </style>
   </head>
   <body>
+    <a class="back-link" href="index.html">← All effects</a>
     <main class="plate">
       <h1 class="phlo-solid">Your Name</h1>
       <p class="phlo-etch">What you do, engraved</p>

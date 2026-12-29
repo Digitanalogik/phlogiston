@@ -6,6 +6,22 @@
     <title>Sea background</title>
     <script src="phlogiston.js" defer></script>
     <style>
+      .back-link {
+        position: fixed;
+        top: 24px;
+        left: 24px;
+        z-index: 2;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        text-decoration: none;
+        text-shadow: 0 1px 8px #000;
+      }
+      .back-link:hover,
+      .back-link:focus-visible {
+        text-decoration: underline;
+      }
+
       /* The whole background: one empty element and these lines. Use it where a <video> used to be. */
       #sea {
         position: fixed;
@@ -54,6 +70,7 @@
     </style>
   </head>
   <body>
+    <a class="back-link" href="index.html">← All effects</a>
     <div id="sea" aria-hidden="true"></div>
     <main>
       <h1>Your name here</h1>

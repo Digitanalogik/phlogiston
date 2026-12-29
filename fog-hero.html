@@ -33,6 +33,21 @@
         overflow: hidden;
         padding: 24px;
       }
+      .back-link {
+        position: fixed;
+        top: 24px;
+        left: 24px;
+        z-index: 2;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        text-decoration: none;
+        text-shadow: 0 1px 8px #000;
+      }
+      .back-link:hover,
+      .back-link:focus-visible {
+        text-decoration: underline;
+      }
       .hero h1 {
         margin: 0;
         color: #000;
@@ -50,6 +65,7 @@
     </style>
   </head>
   <body>
+    <a class="back-link phlo-break" href="index.html">← All effects</a>
     <header class="hero">
       <h1 class="phlo-solid">HELLO</h1>
       <p class="phlo-break">
