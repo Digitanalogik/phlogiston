@@ -2,7 +2,7 @@
 
 Fire, plasma, water, smoke and gold that live inside HTML elements. One JavaScript file, no runtime dependencies.
 
-Try the [interactive gallery](./index.html) — or the [live gallery](https://demo.viest.in/) — or open the [starter](./starter.html), [fog](./fog-hero.html), [gold](./gold-nameplate.html), and [water](./sea-background.html) demos.
+Try the [interactive gallery](./index.html) — or the [live gallery](https://demo.viest.in/) — which demos every built-in effect: [starter](./starter.html) (fire and plasma), [fog](./fog-hero.html), [gold](./gold-nameplate.html), [water](./sea-background.html), [inferno](./inferno-hero.html), [lava](./lava-field.html), [magma](./magma-crust.html), [arc](./arc-frame.html), [aurora](./aurora-sky.html), [corona](./corona-star.html), and [smoke](./smoke-steam.html).
 
 ## Quick start
 

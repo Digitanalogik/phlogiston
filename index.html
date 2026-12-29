@@ -262,6 +262,57 @@
         background: linear-gradient(#21334f 0 45%, #b98348 45% 52%, #4c2d25 52%);
         color: #fff4e0;
       }
+      .preview--inferno {
+        --phlo: inferno;
+        --phlo-palette: wood;
+        --phlo-heat: 1.2;
+        background:
+          radial-gradient(circle at 50% 110%, #f04a00, transparent 60%),
+          linear-gradient(#160a04, #2a1206);
+        color: #f4f1e9;
+      }
+      .preview--lava {
+        --phlo: lava;
+        --phlo-palette: radon;
+        background: linear-gradient(160deg, #1a0612, #3d0a24 55%, #12060a);
+        color: #f4f1e9;
+      }
+      .preview--magma {
+        --phlo: magma;
+        --phlo-palette: coal;
+        --phlo-heat: 1.3;
+        background: linear-gradient(#0a0503, #241009);
+        color: #f4f1e9;
+      }
+      .preview--arc {
+        --phlo: arc;
+        --phlo-palette: argon;
+        --phlo-from: edges;
+        --phlo-heat: 1.4;
+        background: linear-gradient(#02040a, #0a1230);
+        color: #dfe9ff;
+      }
+      .preview--aurora {
+        --phlo: aurora;
+        --phlo-palette: aurora;
+        background: linear-gradient(#020608 0 55%, #06231c 55% 75%, #020608);
+        color: #eafff2;
+      }
+      .preview--corona {
+        --phlo: corona;
+        --phlo-palette: solar;
+        --phlo-from: edges;
+        background: radial-gradient(circle at 50% 50%, #ff8a12, #3a1400 55%, #02040a);
+        color: #fff4e0;
+      }
+      .preview--smoke {
+        --phlo: smoke;
+        --phlo-palette: ash;
+        --phlo-from: text;
+        --phlo-heat: 0.9;
+        background: linear-gradient(#1a1d20, #2c3136);
+        color: #f4f1e9;
+      }
       .card-copy {
         display: flex;
         flex: 1;
@@ -396,10 +447,11 @@
         <p class="eyebrow">A tiny collection of big feelings</p>
         <h1 id="page-title">Make something <em>move.</em></h1>
         <p class="lede">
-          Four complete Phlogiston experiments. Pick one, move your pointer,
+          Eleven complete Phlogiston experiments — every built-in effect
+          (fire and plasma share the starter). Pick one, move your pointer,
           and see what happens.
         </p>
-        <p class="count"><span>04</span> interactive demos</p>
+        <p class="count"><span>11</span> interactive demos</p>
       </section>
       <section class="gallery" aria-labelledby="gallery-title">
         <div class="section-heading">
@@ -529,6 +581,223 @@
                 </p>
                 <span class="card-action">
                   Try the water <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="inferno-hero.html"
+              aria-label="Open the Inferno hero demo"
+            >
+              <div
+                class="preview preview--inferno"
+                data-phlo="inferno"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Fire, simulated</span>
+                <span class="preview-word phlo-solid">IRON</span>
+                <span class="preview-caption phlo-break">It heats up</span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Inferno</span>
+                  <span class="card-number">05</span>
+                </div>
+                <h3>Iron in a furnace</h3>
+                <p>
+                  A fluid fire simulation. Flames flow around solids and heat
+                  them until they glow.
+                </p>
+                <span class="card-action">
+                  Try the inferno <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="lava-field.html"
+              aria-label="Open the Lava field demo"
+            >
+              <div
+                class="preview preview--lava"
+                data-phlo="lava"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Molten</span>
+                <span class="preview-word phlo-break">LAVA</span>
+                <span class="preview-caption phlo-break">Slow blobs</span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Lava</span>
+                  <span class="card-number">06</span>
+                </div>
+                <h3>Warm, rise, cool, sink</h3>
+                <p>
+                  Molten blobs in slow motion, lit from below. The pointer
+                  warms the surface.
+                </p>
+                <span class="card-action">
+                  Try the lava <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="magma-crust.html"
+              aria-label="Open the Magma crust demo"
+            >
+              <div
+                class="preview preview--magma"
+                data-phlo="magma"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Geology</span>
+                <span class="preview-word phlo-break">MAGMA</span>
+                <span class="preview-caption phlo-break">Cracks open</span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Magma</span>
+                  <span class="card-number">07</span>
+                </div>
+                <h3>Plates over glowing seams</h3>
+                <p>
+                  Dark crust over molten rock. Hotter seams open wider, then
+                  the plates melt back under.
+                </p>
+                <span class="card-action">
+                  Try the magma <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="arc-frame.html"
+              aria-label="Open the Arc frame demo"
+            >
+              <div
+                class="preview preview--arc"
+                data-phlo="arc"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Electric</span>
+                <span class="preview-word phlo-break">ARC</span>
+                <span class="preview-caption phlo-break">Edge filaments</span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Arc</span>
+                  <span class="card-number">08</span>
+                </div>
+                <h3>Electricity on the frame</h3>
+                <p>
+                  Jagged filaments clinging to the edges, flickering and
+                  never settling.
+                </p>
+                <span class="card-action">
+                  Try the arc <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="aurora-sky.html"
+              aria-label="Open the Aurora sky demo"
+            >
+              <div
+                class="preview preview--aurora"
+                data-phlo="aurora"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Night sky</span>
+                <span class="preview-word phlo-break">AURORA</span>
+                <span class="preview-caption phlo-break">Curtains of light</span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Aurora</span>
+                  <span class="card-number">09</span>
+                </div>
+                <h3>Curtains over a star field</h3>
+                <p>
+                  Slow waves of coloured light drifting across a dark sky
+                  full of stars.
+                </p>
+                <span class="card-action">
+                  Try the aurora <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="corona-star.html"
+              aria-label="Open the Corona star demo"
+            >
+              <div
+                class="preview preview--corona"
+                data-phlo="corona"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Star</span>
+                <span class="preview-word phlo-break">STAR</span>
+                <span class="preview-caption phlo-break">Breathing corona</span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Corona</span>
+                  <span class="card-number">10</span>
+                </div>
+                <h3>One element, one star</h3>
+                <p>
+                  A glowing disc with a rim and a corona that breathes around
+                  it, sized to the element.
+                </p>
+                <span class="card-action">
+                  Try the corona <span aria-hidden="true">↗</span>
+                </span>
+              </div>
+            </a>
+          </li>
+          <li>
+            <a
+              class="demo-card"
+              href="smoke-steam.html"
+              aria-label="Open the Smoke steam demo"
+            >
+              <div
+                class="preview preview--smoke"
+                data-phlo="smoke"
+                aria-hidden="true"
+              >
+                <span class="preview-kicker phlo-break">Gas, rising</span>
+                <span class="preview-word phlo-fuel">SMOKE</span>
+                <span class="preview-caption phlo-break">Steam off the letters</span>
+              </div>
+              <div class="card-copy">
+                <div class="card-topline">
+                  <span class="effect-name">Smoke</span>
+                  <span class="card-number">11</span>
+                </div>
+                <h3>Steam that leaves the letters</h3>
+                <p>
+                  The same gas as fog, but rising. Feed it from text, a
+                  button, or anywhere else.
+                </p>
+                <span class="card-action">
+                  Try the smoke <span aria-hidden="true">↗</span>
                 </span>
               </div>
             </a>
