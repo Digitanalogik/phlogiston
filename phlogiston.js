@@ -1,6 +1,6 @@
 /*!
- * Phlogiston 1.1.0
- * Fire, plasma and water that live inside HTML elements. No dependencies. MIT licence.
+ * Phlogiston 1.2.0
+ * Fire, plasma, water and smoke that live inside HTML elements. No dependencies. MIT licence.
  *
  *   <script src="phlogiston.js" defer></script>
  *
@@ -12,7 +12,7 @@
  *   2  Palettes          256-step colour ramps, from names, colours or kelvins
  *   3  Shader library    noise, zones and life support shared by every effect
  *   4  Effects           one GLSL function each
- *   5  Simulations       fire (feedback), inferno (fluid) and water (waves and tide)
+ *   5  Simulations       fire (feedback), inferno (fluid), water (waves and tide), smoke and fog (fluid, light, particles)
  *   6  GPU               one shared WebGL 2 context for the whole page
  *   7  Masks             fuel, firebreaks, solids and etched text, read from the DOM
  *   8  Vitals            breath, wandering hotspots, touch
@@ -40,17 +40,17 @@
     speed: [1, 0, 8], // how fast time runs
     scale: [1, 0.1, 12], // size of the features
     spread: [1, 0, 1], // 1: alive everywhere, 0: only around hotspots and touch
-    fill: [1, 0, 1], // progress, from the left
+    fill: [1, 0, 1], // progress, from the left; for water and fog, how far they reach
     glass: [0, 0, 1], // thick glass in front
     touch: [1, 0, 3], // response to the pointer
     calm: [1, 0, 1], // strength of firebreaks
-    sparks: [1, 0, 4], // sparks above flames, raindrops on water
+    sparks: [1, 0, 4], // sparks above flames, raindrops on water, dust in smoke
     pixel: [1, 1, 64], // size of one rendered pixel, in CSS px
     colors: [0, 0, 32768], // limit the palette, 0 for no limit
     resolution: [1, 0.1, 3], // render density multiplier
     seed: [0, -1e6, 1e6], // pick a different, repeatable variation
   };
-  const WORDS = ["palette", "from", "bleed"];
+  const WORDS = ["palette", "from", "bleed", "layer"];
   const FROM = {
     bottom: 0,
     top: 1,
@@ -65,7 +65,8 @@
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
   const lerp = (a, b, k) => a + (b - a) * k;
   const VOID =
-    /^(INPUT|IMG|VIDEO|TEXTAREA|SELECT|PROGRESS|METER|IFRAME|CANVAS|EMBED|OBJECT|BR)$/;
+      /^(INPUT|IMG|VIDEO|TEXTAREA|SELECT|PROGRESS|METER|IFRAME|CANVAS|EMBED|OBJECT|BR)$/,
+    PICTURE = /^(IMG|VIDEO|CANVAS|IFRAME|EMBED|OBJECT)$/;
 
   function rng(seed) {
     // small repeatable random generator
@@ -132,6 +133,16 @@
       "#00151f 0%, #00495e 20%, #0093a0 42%, #35d3c0 60%, #a6f5dc 76%, #ffffff 86%, #fff6c8 100%",
     mercury:
       "#07080c 0%, #2a2f3a 24%, #6d7688 46%, #b9c2d0 66%, #eef2f8 86%, #ffffff 100%",
+    // for smoke and fog: from the deepest shade to full light
+    ash: "#07080b 0%, #20232a 20%, #4e535d 42%, #8f949c 64%, #d2d1cb 86%, #fffaf0 100%",
+    mist: "#020a16 0%, #0b2a4c 20%, #2c5f92 42%, #7eacd0 64%, #dfe9e6 86%, #fff5dc 100%",
+    iodine:
+      "#14021f 0%, #3d0a66 20%, #7a22c0 42%, #b660f2 64%, #e8bcff 86%, #fdf4ff 100%",
+    bromine:
+      "#1c0300 0%, #5c1000 20%, #b03208 42%, #e8702a 64%, #ffc08a 86%, #fff3e4 100%",
+    chlorine:
+      "#0b1401 0%, #2c4a06 20%, #6d9612 42%, #b5d23c 64%, #e4f39a 86%, #fbffe6 100%",
+    ink: "#000000 0%, #08080d 25%, #1a1a22 50%, #3a3a46 75%, #82828f 100%",
     mono: "#000000 0%, #ffffff 100%",
   };
 
@@ -364,7 +375,9 @@ void main(){
   }
   float calm = uHasMask > .5 ? soft(p).g * uCalm : 0.;
   vec4 c = phlo(q, lifeAt(q) * (1. - .8*calm));
+#ifndef OWN_CALM
   c.rgb *= 1. - .72*calm;
+#endif
 #ifndef OWN_FILL
   if (uFill < 1. && uFrom != 0){ float x = uBox.x + uBox.z*uFill; c.a *= smoothstep(.6, -.6, (p.x - x)/max(uPx, .5)); }
 #endif
@@ -818,6 +831,85 @@ vec4 phlo(vec2 p, float life){
 }`,
   };
 
+  /* ── Smoke and fog ──
+   One gas, two habits: smoke rises from where it is fed, fog lies in a bank and closes again after it is stirred.
+   A fluid simulation carries it (section 5) and one lamp lights it. The light is followed from the lamp through the gas,
+   so thick parts shade what lies behind them, and solid things throw shafts. */
+
+  const GAS = `
+uniform vec4 uGas, uLamp; uniform vec2 uWind, uPhase;       // gas: 1 for fog, level, speed, size of a puff. lamp: place, reach, power
+float along(vec2 p){                               // 0 at the side the gas comes from, 1 at the far side
+  vec2 q = (p - uBox.xy)/uBox.zw;
+  if (uFrom == 0) return q.y;
+  if (uFrom == 1) return 1. - q.y;
+  if (uFrom == 2) return q.x;
+  if (uFrom == 3) return 1. - q.x;
+  if (uFrom == 4) return clamp(-edge(p)/(.5*min(uBox.z, uBox.w)), 0., 1.);
+  if (uFrom == 5) return length((q - .5)*2.)*.8;
+  return 0.;
+}
+float bank(vec2 p, float t){                       // how thick the fog wants to be at this spot
+  vec2 w = p - uWind*t; float L = uGas.w, s = along(p), n = noise(w/(L*1.7), t*.11), m = noise(w/(L*.62) + 9., t*.23);
+  float top = uGas.y*1.35 + .16*n + .06*m, d = uFrom > 5 ? 1. : smoothstep(top, top - .5*uGas.y - .08, s);     // half as thick where --phlo-fill says
+  return d*(.30 + .70*uHeat)*clamp(.70 + .42*n + .26*m, .10 + .60*clamp(uHeat - 1., 0., 1.), 1.3);
+}
+`;
+
+  const CLOUD = `
+#define OWN_FILL
+#define OWN_CALM
+uniform sampler2D uState, uFlow, uLight; uniform float uLayer, uWipe;
+vec3 wisps(vec2 p, float s, vec4 d){                // fine threads that travel with the gas: value and slope
+  vec3 a = noised((p - d.xy)/s + uPhase.x*7.3, uT*.35), b = noised((p - d.zw)/s + uPhase.y*7.3 + 3.7, uT*.35);
+  vec3 a2 = noised((p - d.xy)*2.3/s + a.yz*.32 + 5., uT*.6), b2 = noised((p - d.zw)*2.3/s + b.yz*.32 + 9., uT*.6);
+  float k = fract(uPhase.x), u = 1. - abs(2.*k - 1.), w = 1. - u;
+  return (u*(a + vec3(.5, 1.15, 1.15)*a2) + w*(b + vec3(.5, 1.15, 1.15)*b2))/sqrt(u*u + w*w)*vec3(1., 1./s, 1./s);
+}
+vec4 phlo(vec2 p, float life){
+  vec2 uv = p/uSize, e = 3./uSize; bool fog = uGas.x > .5;
+  float calm = uHasMask > .5 ? soft(p).g*uCalm : 0.;
+  vec4 g = texture(uState, uv), f = texture(uFlow, uv); vec3 l = texture(uLight, uv).rgb;
+  float s = clamp(uGas.w*(fog ? .62 : .34), 9., fog ? 90. : 46.), r = g.r; vec3 n = wisps(p, s, f);
+  // threads show most where the gas is thin
+  float cut = fog ? .34 : .72; r = max(r + cut*n.x*r*exp(-r*(fog ? .6 : .7)) - .012, 0.);
+  vec2 slope = vec2(texture(uState, uv + vec2(e.x, 0.)).r - texture(uState, uv - vec2(e.x, 0.)).r, texture(uState, uv + vec2(0., e.y)).r - texture(uState, uv - vec2(0., e.y)).r)/6. + n.yz*r*.35;
+  // from the lamp
+  vec2 to = uLamp.xy - p; float far = length(to); to /= max(far, 1.);
+  float fall = 1./(1. + far*far/(uLamp.z*uLamp.z)), shade = l.r, lit = shade*fall*uLamp.w;
+  float relief = clamp(dot(slope, to)*-13., -.6, 1.);
+  float front = 1.;
+  if (uLayer > .5){                                 // the part in front of the content, and the part behind it
+    float low = uFrom < 4 ? 1. - along(p) : .5; front = clamp(.16 + .55*low*low + .34*n.x*.5 + .22*noise((p - f.xy)/(s*3.1) + 40., uT*.2), .04, .86);
+    front = uLayer > 1.5 ? front : 1. - front*.72;
+  }
+  float x = (fog ? .07 + .13*fall : .14) + .15*l.g + (fog ? 0. : .20*g.g) + .98*(1. - exp(-1.45*lit*(1. + .5*relief))) + .08*relief*(.4 + shade);
+  float body = 1. - exp(-r*front*(uWipe > 0. ? 2.6 + 3.*clamp(uHeat - 1., 0., 1.) : 1.8));
+  vec3 c = pal(clamp(x, .02, 1.));
+  float a = body*(1. - .66*calm)*smoothstep(.0, .5, life), halo = fog ? exp(-far/(uLamp.z*.16))*uLamp.w*shade*(uLayer > 1.5 ? .35 : 1.)*(.06 + .94*min(r*1.4, 1.)) : 0.;
+  c = mix(c, pal(.97), halo*.75); a = max(a, halo*.8);
+  if (uSize.x > uBox.z + 1. || uSize.y > uBox.w + 1.){       // thin out before the canvas ends
+    vec4 m = vec4(p, uSize - p), room = vec4(uBox.xy, uSize - uBox.xy - uBox.zw); m = mix(vec4(1.), smoothstep(vec4(0.), max(room*.75, 1.), m), step(.5, room)); a *= m.x*m.y*m.z*m.w;
+  }
+  return vec4(c, a);
+}`;
+  EFFECTS.smoke = {
+    palette: "ash",
+    from: "bottom",
+    res: 0.8,
+    sim: "gas",
+    gas: 1,
+    glsl: GAS + CLOUD,
+  };
+  EFFECTS.fog = {
+    palette: "mist",
+    from: "bottom",
+    res: 0.7,
+    sim: "gas",
+    gas: 2,
+    same: "smoke",
+    glsl: GAS + CLOUD,
+  };
+
   /* ───────────────────────── 5  Simulations ───────────────────────── */
   // The 1993 fire effect copied each pixel upwards, blurred it and cooled it a little.
   // This is the same loop on the GPU, carried by a swirling wind instead of a straight one.
@@ -963,6 +1055,14 @@ float burner(vec2 p, float t, float hf){            // separate jets along the f
   float b = .74 + .46*noise(vec2(x*3.1 - t*.5, 9.), t*1.7) + .30*noise(vec2(x*8. + t*1.3, 21.), t*3.6);
   return a * clamp(b, 0., 1.5);
 }`;
+  const WALLS = `
+uniform sampler2D uPrs; uniform vec2 uTexel; uniform vec4 uShut; uniform float uHard;     // closed sides: left, right, bottom, top
+float at(vec2 o, float c){
+  vec2 q = vUv + o*uTexel; vec4 past = vec4(step(q.x, 0.), step(1., q.x), step(q.y, 0.), step(1., q.y));
+  if (dot(past, vec4(1.)) > .5) return dot(past, uShut) > .5 ? c : 0.;                    // a wall, or open air
+  float s = uHasMask > .5 ? texture(uMask, q).b*uHard : 0.;
+  return mix(texture(uPrs, q).x, c, step(.5, s));
+}`;
   const INF = {
     curl: `
 uniform sampler2D uVel; uniform vec2 uTexel;
@@ -1005,33 +1105,24 @@ void main(){
   float puff = burner(p, uT, uHf) * smoothstep(hb, 0., y) * smoothstep(0., .22, uHeat) * uSize.x*uTexel.x * 1.8*14.*sqrt(uHf)/hb;
   phloOut = vec4(.5*(r - l + t - b) - puff, 0., 0., 1.);
 }`,
-    press: `
-uniform sampler2D uPrs, uDiv; uniform vec2 uTexel;
-float at(vec2 o, float c){
-  vec2 q = vUv + o*uTexel;
-  if (q.y < 0.) return c;                           // floor
-  if (q.y > 1. || q.x < 0. || q.x > 1.) return 0.;  // open air
-  float s = uHasMask > .5 ? texture(uMask, q).b : 0.;
-  return mix(texture(uPrs, q).x, c, step(.5, s));
-}
+    press:
+      WALLS +
+      `
+uniform sampler2D uDiv;
 void main(){
   float c = texture(uPrs, vUv).x;
   phloOut = vec4(.25*(at(vec2(-1., 0.), c) + at(vec2(1., 0.), c) + at(vec2(0., -1.), c) + at(vec2(0., 1.), c) - texture(uDiv, vUv).x), 0., 0., 1.);
 }`,
-    project: `
-uniform sampler2D uPrs, uVel; uniform vec2 uTexel; uniform float uHf;
-float at(vec2 o, float c){
-  vec2 q = vUv + o*uTexel;
-  if (q.y < 0.) return c;
-  if (q.y > 1. || q.x < 0. || q.x > 1.) return 0.;
-  float s = uHasMask > .5 ? texture(uMask, q).b : 0.;
-  return mix(texture(uPrs, q).x, c, step(.5, s));
-}
+    project:
+      WALLS +
+      `
+uniform sampler2D uVel; uniform float uHf;
 void main(){
   float c = texture(uPrs, vUv).x; vec2 v = texture(uVel, vUv).xy;
-  float s = uHasMask > .5 ? texture(uMask, vUv).b : 0.;
+  float s = uHasMask > .5 ? texture(uMask, vUv).b*uHard : 0.;
   if (s < .5) v -= .5*vec2(at(vec2(1., 0.), c) - at(vec2(-1., 0.), c), at(vec2(0., 1.), c) - at(vec2(0., -1.), c));
-  if (vUv.y < uTexel.y*1.5) v.y = max(v.y, 14.*sqrt(uHf)*.45);
+  vec4 rim = step(vec4(vUv, 1. - vUv).xzyw, uTexel.xxyy*1.5)*uShut;      // nothing leaves through a closed side, but a draught may come in
+  float air = 14.*sqrt(uHf)*.45; if (rim.x > .5) v.x = max(v.x, air); if (rim.y > .5) v.x = min(v.x, -air); if (rim.z > .5) v.y = max(v.y, air); if (rim.w > .5) v.y = min(v.y, -air);
   phloOut = vec4(v, 0., 1.);
 }`,
     heat:
@@ -1126,6 +1217,8 @@ void main(){
       f1("uDt", this.dt);
       f1("uHf", b.hf);
       f1("uCell", this.cell);
+      f4("uShut", 0, 0, 1, 0);
+      f1("uHard", 1);
       let u = 4;
       for (const n in inputs) {
         tex(u++, n, inputs[n].tex);
@@ -1186,6 +1279,8 @@ void main(){
         use("inf-press");
         b.uniforms(t);
         f2("uTexel", 1 / T.prs.w, 1 / T.prs.h);
+        f4("uShut", 0, 0, 1, 0);
+        f1("uHard", 1);
         for (let j = 0; j < 18; j++) {
           tex(4, "uPrs", T.prs.tex);
           tex(5, "uDiv", T.div.tex);
@@ -1420,7 +1515,10 @@ void main(){
       const src = SOURCES[key]
         ? SOURCES[key]()
         : HEAD + enc() + EFFECTS[key].glsl + MAIN;
-      p.sh = [add(gl.VERTEX_SHADER, VERT), add(gl.FRAGMENT_SHADER, src)];
+      p.sh = [
+        add(gl.VERTEX_SHADER, VERTS[key] ? VERTS[key]() : VERT),
+        add(gl.FRAGMENT_SHADER, src),
+      ];
       gl.linkProgram(p.h);
     }
     if (!p.ok) {
@@ -1437,7 +1535,9 @@ void main(){
           'Phlogiston: the "' +
             key +
             '" shader did not compile\n' +
-            (gl.getShaderInfoLog(p.sh[1]) || gl.getProgramInfoLog(p.h)),
+            (gl.getShaderInfoLog(p.sh[1]) ||
+              gl.getShaderInfoLog(p.sh[0]) ||
+              gl.getProgramInfoLog(p.h)),
         );
         return null;
       }
@@ -1932,11 +2032,576 @@ void main(){
   }
   SIMS.water = WaterSim;
 
+  /* ── Gas simulation ──
+   Air on a coarse grid, gas on a fine one. Red is how much gas there is, green how warm it still is. */
+
+  const GASES = {
+    move: `
+uniform sampler2D uVel, uState; uniform vec2 uTexel, uPtrV; uniform float uDt, uHard; uniform vec4 uMvBox[6]; uniform vec2 uMvBy[6];
+float curl(vec2 u){
+  vec2 x = vec2(uTexel.x, 0.), y = vec2(0., uTexel.y);
+  return .5*(texture(uVel, u + x).y - texture(uVel, u - x).y - texture(uVel, u + y).x + texture(uVel, u - y).x);
+}
+void main(){
+  vec2 p = vUv*uSize, x = vec2(uTexel.x, 0.), y = vec2(0., uTexel.y); float t = uT, U = uGas.z, L = uGas.w; bool fog = uGas.x > .5;
+  vec2 o = vUv - uDt*texture(uVel, vUv).xy/uSize, cell = uTexel*uSize;
+  vec2 h = uTexel*.5, v = .25*(texture(uVel, o + h).xy + texture(uVel, o - h).xy + texture(uVel, o + vec2(h.x, -h.y)).xy + texture(uVel, o + vec2(-h.x, h.y)).xy);
+  v = mix(texture(uVel, o).xy, v, 1. - exp(-uDt*24.))*exp(-uDt*(fog ? .25 : .12));                 // a little syrup, which also stops the grid from ringing
+  vec4 g = texture(uState, vUv); float r = min(g.r, 1.4), out_ = smoothstep(-22., 4., edge(p));
+  v += uDt*uDir*U*(fog ? r*(.12 + 5.*out_) : 2.6*g.g + .5*r);                       // warm smoke climbs, cold fog spills over the edge
+  v += uDt*(uWind*(.7 + .6*noise(p/(L*2.6), t*.12)) - v)*(fog ? .55 : .30);
+  float c = curl(vUv); vec2 k = vec2(abs(curl(vUv + x)) - abs(curl(vUv - x)), abs(curl(vUv + y)) - abs(curl(vUv - y)));
+  v += uDt*(fog ? 1.4 : 3.2)*vec2(k.y, -k.x)/(length(k) + 1e-3)*c;                     // keep the small whirls alive
+  vec3 a = noised((p - uWind*t)/(L*1.15), t*.45), b = noised((p - uDir*U*.5*t)/max(L*.46, cell.x*6.) + 17., t*.9);
+  v += uDt*U*(fog ? .95 : 1.5)*(vec2(a.z, -a.y) + .55*vec2(b.z, -b.y))*(fog ? 1. : smoothstep(0., .25, r)*.85 + .15);
+  if (!fog){ vec2 j = vent(p, t); float e = max(j.x, j.y); v += (uDir*U*1.25 - v)*min(uDt*7., 1.)*e; }
+  vec2 d = p - uPtr.xy; float w = exp(-dot(d, d)/(uPtr.z*uPtr.z*.16));                // the pointer drags the air along
+  v += (uPtrV - v)*w*min(uDt*11.*min(uPtr.w, 1.), .8)*smoothstep(8., 90., length(uPtrV));
+  v += uDt*uPtr.w*U*(fog ? 3. : 2.)*w*d/(uPtr.z*.4);
+  for (int i = 0; i < 4; i++) if (uPuff[i].w > .001){ d = (p - uPuff[i].xy)/max(uPuff[i].z, 1.); v += uDt*uPuff[i].w*(420. + 5.*U)*(d*1.6 + uDir*.55)*exp(-dot(d, d)*2.6); }
+  float s = uHasMask > .5 ? texture(uMask, vUv).b : 0.;
+  if (s > .01){ vec2 m = vec2(0.); for (int i = 0; i < 6; i++) if (p.x > uMvBox[i].x && p.y > uMvBox[i].y && p.x < uMvBox[i].z && p.y < uMvBox[i].w) m = uMvBy[i];
+    m /= max(uDt, .004); v = mix(v, m, smoothstep(.2, .6, s)*mix(clamp(uDt*(3.5 + length(m)*.2), 0., 1.), 1., uHard)); }
+  phloOut = vec4(clamp(v, -1500., 1500.), 0., 1.);
+}`,
+    div: `
+uniform sampler2D uVel; uniform vec2 uTexel; uniform vec4 uShut; uniform float uHf;
+void main(){
+  vec4 n = vec4(texture(uVel, vUv - vec2(uTexel.x, 0.)).x, texture(uVel, vUv + vec2(uTexel.x, 0.)).x, texture(uVel, vUv - vec2(0., uTexel.y)).y, texture(uVel, vUv + vec2(0., uTexel.y)).y);
+  n = mix(n, 14.*sqrt(uHf)*.45*vec4(1., -1., 1., -1.), step(vec4(vUv, 1. - vUv).xzyw, uTexel.xxyy)*uShut);
+  phloOut = vec4(.5*(n.y - n.x + n.w - n.z), 0., 0., 1.);
+}`,
+    flow: `
+uniform sampler2D uVel, uPrev; uniform float uDt; uniform vec2 uReset;
+void main(){                                       // where each bit of gas came from, so detail can travel with it
+  vec2 v = texture(uVel, vUv).xy; vec4 d = texture(uPrev, vUv - uDt*v/uSize) + uDt*v.xyxy;
+  phloOut = d*vec4(uReset.xx, uReset.yy);
+}`,
+    step: `
+uniform sampler2D uVel, uPrev; uniform vec2 uTexel; uniform float uDt, uFirst, uLife, uWipe;
+vec4 cubic(vec2 uv){                               // sharp enough to keep thin threads thin
+  vec2 x = uv/uTexel, c = floor(x - .5) + .5, f = x - c;
+  vec2 w0 = f*(-.5 + f*(1. - .5*f)), w1 = 1. + f*f*(-2.5 + 1.5*f), w2 = f*(.5 + f*(2. - 1.5*f)), w3 = f*f*(-.5 + .5*f), w = w1 + w2;
+  vec2 a = (c - 1.)*uTexel, b = (c + w2/w)*uTexel, d = (c + 2.)*uTexel;
+  vec4 m = texture(uPrev, b), l = texture(uPrev, vec2(a.x, b.y)), r = texture(uPrev, vec2(d.x, b.y)), o = texture(uPrev, vec2(b.x, a.y)), u = texture(uPrev, vec2(b.x, d.y));
+  vec4 s = (m*w.x*w.y + l*w0.x*w.y + r*w3.x*w.y + o*w.x*w0.y + u*w.x*w3.y)/(w.x*w.y + w0.x*w.y + w3.x*w.y + w.x*w0.y + w.x*w3.y);
+  return mix(clamp(s, min(m, min(min(l, r), min(o, u)))*.96, max(m, max(max(l, r), max(o, u)))), (l + r + o + u)*.25, 1. - exp(-uDt*(1.1 + 2.6*uGas.x)));
+}
+void main(){
+  vec2 p = vUv*uSize; float t = uT; bool fog = uGas.x > .5;
+  vec2 v = texture(uVel, vUv).xy; v = texture(uVel, vUv - .5*uDt*v/uSize).xy; vec2 q = vUv - uDt*v/uSize;
+  vec4 c = cubic(q); float calm = uHasMask > .5 ? soft(p).g*uCalm : 0., l = lifeAt(p), on = smoothstep(0., .3, uHeat);
+  bool away = q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.;
+  vec2 d = p - uPtr.xy; float w = exp(-dot(d, d)/(uPtr.z*uPtr.z*.16))*uPtr.w;
+  if (fog){
+    if (away) c = vec4(bank(q*uSize, t), 0., 0., 0.);
+    float b = bank(p, t)*on*smoothstep(.0, .5, l)*(1. - .86*calm)*smoothstep(8., -2., edge(p));
+    if (uFirst > .5) c = vec4(b, 0., 0., 0.);
+    c.r += (b - c.r)*(1. - exp(-uDt*(b > c.r ? .42*clamp(170./min(uBox.z, uBox.w), 1., 3.) : mix(.20, .62/uLife, smoothstep(0., 6., edge(p))) + 2.2*(1. - on))));
+    c.r *= 1. - min(uDt*uWipe*min(uPtr.w, 1.)*exp(-dot(d, d)/(uPtr.z*uPtr.z*1.5)), .9);      // in front of the content, the pointer wipes it clear
+  } else {
+    if (away) c = vec4(vent(clamp(q, .0005, .9995)*uSize, t).x*on*vec2(.46 + .50*uHeat, 1.), 0., 0.);
+    c.r = max(c.r*exp(-uDt/uLife*(.55 + .9*c.r*0. + .5*(1. - c.g))) - uDt*.012, 0.); c.g *= exp(-uDt*2.2/uLife);
+    vec2 j = .5*(vent(p, t) + vent(q*uSize, t - uDt))*on*clamp(.15 + .85*l, 0., 1.3)*(1. - calm);                // fed along the way it came, not at one instant
+    float e = max(j.x, j.y), k = 1. - exp(-uDt*uGas.z*(j.x*3.4/(9. + uGas.w*.13) + j.y*2.1/uGas.w));
+    c.rg = mix(c.rg, max(c.rg, vec2((.46 + .50*uHeat)*(.45 + .55*e), 1.)), k);
+    c.r += uDt*w*.9; c.g = max(c.g, w*.35);
+  }
+  c.r *= exp(-uDt*(fog ? 2.4 : 6.)*calm);
+  for (int i = 0; i < 4; i++) if (uPuff[i].w > .001){ d = (p - uPuff[i].xy)/max(uPuff[i].z*.55, 1.); float k = uPuff[i].w*exp(-dot(d, d)*(1.4 + .8*noise(p/17., t*3.))); c.r += uDt*k*7.; c.g = max(c.g, k*.7); }
+  phloOut = vec4(clamp(c.r, 0., 3.), clamp(c.g, 0., 1.2), 0., 1.);
+}`,
+    gather: `
+uniform sampler2D uPrev; uniform vec2 uTexel;
+void main(){                                       // what stands in the way of light: gas in red, solid things in green
+  vec2 o = uTexel*.27; float r = 0.; for (int i = 0; i < 4; i++) r += texture(uPrev, vUv + o*vec2(i % 2 == 0 ? -1. : 1., i < 2 ? -1. : 1.)).r;
+  phloOut = vec4(r*.25, uHasMask > .5 ? texture(uSoft, vUv).b : 0., 0., 1.);
+}`,
+    march: `
+uniform sampler2D uPrev, uVel; uniform vec2 uStep;
+void main(){                                       // the way from here to the lamp, in two strides: 8 short steps, then 8 long ones
+  vec2 p = vUv*uSize, d = uLamp.xy - p; float far = length(d); d /= max(far, 1.); vec2 s = vec2(0.);
+  for (int i = 0; i < 8; i++){
+    float x = (float(i) + (uStep.y > 0. ? 0. : .5))*uStep.x; if (x > far) break;
+    vec4 c = texture(uPrev, (p + d*x)/uSize);
+    if (uStep.y > 0.) s += c.rg; else s += vec2(c.r*mix(.0095, .0034, uGas.x), c.g*.30*smoothstep(8., 46., far - x))*uStep.x;
+  }
+  if (uStep.y > 0.){ float a = s.x + s.y, soft_ = .62*exp(-s.x*1.5) + .38*exp(-s.x*.38); vec4 h = texture(uVel, vUv); phloOut = vec4(soft_*exp(-s.y), exp(-h.r*.9), 0., 1.); }
+  else phloOut = vec4(s, 0., 1.);
+}`,
+  };
+  const VENT = `
+vec2 vent(vec2 p, float t){                        // where smoke comes out: separate plumes, each with its own mood
+  float L = uGas.w, d, x = uFrom == 2 || uFrom == 3 ? p.y : p.x, b = 9. + L*.13; vec2 q = p - uBox.xy;
+  if (uFrom == 7) d = 1e3; else if (uFrom == 4) d = abs(edge(p) + 2.); else if (uFrom == 5) d = max(length(q - uBox.zw*.5) - .10*min(uBox.z, uBox.w), 0.);
+  else if (uFrom == 1) d = uBox.w - q.y; else if (uFrom == 2) d = q.x; else if (uFrom == 3) d = uBox.z - q.x; else if (uFrom == 6) d = 0.; else d = q.y;
+  if (d > b && uHasMask < .5) return vec2(0.);
+  float n = noise(vec2(x/L + uSeed*3.1, t*.05), t*.21), m = noise(p/max(L*.36, 9.) - vec2(t*.21, t*.13), t*.8);
+  float jet = uFrom > 3 ? .62 + .45*noise(p/(L*.8) + 5., t*.35) + .25*m : smoothstep(-.12 - .30*(uHeat - 1.), .55, n + .30*m + .42*smoothstep(1.2, .4, uFrom == 2 || uFrom == 3 ? uBox.w/uBox.z : uBox.z/uBox.w));
+  float e = smoothstep(b, b*.45, d)*jet; if (uFrom != 4) e *= smoothstep(1., -4., edge(p)); if (uFrom == 6) e = smoothstep(.05, .7, n + .7*m)*.8*smoothstep(4., -6., edge(p));
+  if (uFill < 1.) e *= smoothstep(3., -3., q.x - uBox.z*uFill);
+  float f = uHasMask > .5 ? mask(p).r*smoothstep(-.15, .75, .22 + .55*noise(p/(L*1.1) + 3., t*.4) + .45*m) : 0.;      // and the children that smoke
+  return clamp(vec2(e, f), 0., 1.);
+}`;
+  for (const k in GASES)
+    SOURCES["gas-" + k] = () =>
+      HEAD +
+      enc() +
+      "uniform vec2 uDir; uniform vec4 uPuff[4];\n" +
+      GAS +
+      VENT +
+      GASES[k];
+
+  // The particles: each one is a texel that holds its place in 16-bit steps. They ride the same air as the gas.
+  const MOTE = `
+vec2 open(vec4 c){ c = floor(c*255. + .5); return vec2(c.x*256. + c.y, c.z*256. + c.w)/65535.; }
+vec4 life(ivec2 c, float t){ vec2 a = h22(vec2(c)), b = h22(vec2(c) + 500.); float n = t/(5. + 9.*a.x) + a.y; return vec4(fract(n), floor(n), b); }
+`;
+  SOURCES["gas-motes"] = () =>
+    HEAD +
+    MOTE +
+    `
+uniform sampler2D uPrev, uVel, uState; uniform float uDt, uFirst;
+void main(){
+  ivec2 c = ivec2(gl_FragCoord.xy); vec4 m = life(c, uT); vec2 q = open(texelFetch(uPrev, c, 0));
+  q += uDt*texture(uVel, q).xy/uSize*(.85 + .3*m.z);
+  if (uFirst > .5 || floor((uT - uDt)/(5. + 9.*h22(vec2(c)).x) + h22(vec2(c)).y) != m.y){          // born again where there is gas
+    float best = -1.; for (int i = 0; i < 5; i++){ vec2 r = h22(vec2(c) + vec2(m.y*31. + float(i)*77., float(i)*13.)); float d = min(texture(uState, r).r, .8) + .05*r.x; if (d > best){ best = d; q = r; } }
+  }
+  vec2 u = floor(clamp(q, 0., 1.)*65535. + h22(gl_FragCoord.xy + fract(uT)*999.)), h = floor(min(u, 65535.)/256.);
+  phloOut = vec4(h.x, min(u.x, 65535.) - h.x*256., h.y, min(u.y, 65535.) - h.y*256.)/255.;
+}`;
+  const VERTS = {
+    "gas-dots": () => `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform vec2 uSize; uniform vec4 uLamp, uBox; uniform float uPx, uT, uSparks, uHasMask, uCalm; uniform int uCols; uniform sampler2D uPrev, uState, uLight, uSoft; out vec2 vA;
+${NOISE}${MOTE}
+void main(){
+  ivec2 c = ivec2(gl_VertexID % uCols, gl_VertexID / uCols); vec2 q = open(texelFetch(uPrev, c, 0)); vec4 m = life(c, uT);
+  float g = textureLod(uState, q, 0.).r, l = textureLod(uLight, q, 0.).r, far = length(uLamp.xy - q*uSize)/uLamp.z, near = m.w*m.w*m.w;
+  float a = smoothstep(0., .16, m.x)*smoothstep(1., .7, m.x)*smoothstep(.02, .5, g)*(.10 + 1.15*l*uLamp.w/(1. + far*far))*(.65 + .35*sin(uT*(1.5 + 3.*m.z) + m.w*40.));
+  if (uHasMask > .5) a *= 1. - .9*textureLod(uSoft, q, 0.).g*uCalm;
+  vec4 b = vec4(q, 1. - q)*uSize.xyxy, room = vec4(uBox.xy, uSize - uBox.xy - uBox.zw), k = smoothstep(vec4(0.), max(room*.75, 3.), b); a *= k.x*k.y*k.z*k.w;
+  float s = mix(1.2, 4.6, near); a *= 1.15*min(s/uPx, 1.)*min(s/uPx, 1.);                    // a speck smaller than a pixel is a fainter one
+  vA = vec2(a*mix(1., .34, near), near); gl_PointSize = max(s/uPx, 1.);
+  gl_Position = a < .02 ? vec4(2., 2., 0., 1.) : vec4(q*2. - 1., 0., 1.);
+}`,
+  };
+  SOURCES["gas-dots"] = () => `#version 300 es
+precision highp float; in vec2 vA; out vec4 o; uniform vec3 uTint;
+void main(){ vec2 d = gl_PointCoord*2. - 1.; float r = dot(d, d), a = vA.x*mix(exp(-r*2.2), smoothstep(1., .55, r), vA.y); o = vec4(uTint*a, a); }`;
+
+  class GasSim {
+    constructor() {
+      this.t = {};
+      this.warm = true;
+      this.air = [0, 0];
+    }
+    fit(b) {
+      if (quality < 0.62) this.coarse = true;
+      else if (quality > 0.85) this.coarse = false; // on a slow device the simulation gets lighter too
+      const A = b.W * b.H,
+        k = this.coarse ? 1.5 : 1,
+        c1 = (clamp(Math.sqrt(A / 16000), 3.5, 14) * (k + 1)) / 2,
+        c2 = clamp(Math.sqrt(A / 190000), 1.4, 5) * k,
+        c3 = clamp(c2 * 2.4, 3, 11),
+        T = this.t,
+        up = (n, c) => Math.max(8, Math.ceil(n / c));
+      const w = up(b.W, c1),
+        h = up(b.H, c1),
+        gw = up(b.W, c2),
+        gh = up(b.H, c2);
+      if (
+        T.vel &&
+        T.vel.w === w &&
+        T.vel.h === h &&
+        T.gas.w === gw &&
+        T.gas.h === gh
+      )
+        return;
+      const old = { gas: T.gas, vel: T.vel, flow: T.flow };
+      T.gas = T.vel = T.flow = null;
+      this.free();
+      for (const [n, k] of [
+        ["vel", "rg"],
+        ["vel2", "rg"],
+        ["prs", "r"],
+        ["prs2", "r"],
+        ["div", "r"],
+        ["flow", "rgba"],
+        ["flow2", "rgba"],
+      ])
+        T[n] = target(w, h, k);
+      for (const n of ["gas", "gas2"]) T[n] = target(gw, gh, "rg");
+      for (const n of ["in", "half", "light"])
+        T[n] = target(up(b.W, c3), up(b.H, c3), "rg");
+      this.rounds = clamp(Math.round(Math.max(w, h) / 9), 9, 17);
+      this.cols = 96;
+      T.dots = target(96, 96, "byte");
+      T.dots2 = target(96, 96, "byte");
+      this.fresh = true;
+      if (old.gas)
+        for (const n in old) {
+          use("copy");
+          tex(0, "uPrev", old[n].tex);
+          into(T[n]);
+          drop(old[n]);
+        }
+      else this.first = true;
+    }
+    plan(b) {
+      const P = b.P,
+        fog = (this.fog = b.def.gas === 2),
+        f = b.from,
+        side = f === 2 || f === 3,
+        len = side ? b.W : b.H,
+        h = Math.sqrt(P.heat);
+      this.U =
+        (fog ? 1.75 : 4.4) *
+        Math.sqrt(fog ? len : Math.min(len, (side ? b.H : b.W) * 2.4)) *
+        (fog ? 0.45 + 0.55 * h : 0.7 + 0.3 * h);
+      this.L =
+        clamp(
+          f === 7
+            ? Math.min(b.h * 0.55, 90)
+            : Math.min(
+                (side ? b.h : b.w) * (fog ? 0.36 : 0.24),
+                (side ? b.w : b.h) * 0.5,
+              ),
+          fog ? 28 : 16,
+          190,
+        ) * P.scale;
+      this.level = P.fill * (f < 4 && b.bleed[[0, 2, 1, 3][f]] > 0 ? 1.45 : 1); // fog that spills over the far edge has to reach it first
+      const puffs = (this.puffs = new Float32Array(16));
+      b.vit.flares
+        .slice(-4)
+        .forEach((q, i) =>
+          puffs.set(
+            [
+              q.x * b.w + b.bleed[3],
+              (1 - q.y) * b.h + b.bleed[2],
+              q.r,
+              Math.sin(Math.PI * Math.pow(q.age / q.life, 0.45)) * q.power,
+            ],
+            i * 4,
+          ),
+        );
+      const g = Math.sin(b.t * 0.043) * 0.5 + Math.sin(b.t * 0.017 + 2) * 0.5,
+        drift = this.U * (fog ? 0.55 : 0.16);
+      this.wind = side
+        ? [b.dir[0] * drift, 0]
+        : [
+            drift * (fog ? 0.85 + 0.3 * g : g),
+            fog ? 0 : b.dir[1] * this.U * 0.35,
+          ];
+      this.life = (len / this.U) * (fog ? 0.8 : 0.95);
+    }
+    inputs(b) {
+      const l = this.lamp;
+      f1("uWipe", b.layer === "front" ? 15 : 0);
+      f4("uGas", this.fog ? 1 : 0, this.level, this.U, this.L);
+      const u = at("uPuff[0]");
+      if (u) gl.uniform4fv(u, this.puffs);
+      f2("uWind", ...this.wind);
+      f4("uLamp", l[0], l[1], l[2], l[3]);
+      f2("uPhase", this.phase, this.phase + 0.5);
+      f2("uDir", b.dir[0], b.dir[1]);
+    }
+    pass(b, key, t, out, inputs, more) {
+      use(key);
+      b.uniforms(t);
+      this.inputs(b);
+      f2("uTexel", 1 / out.w, 1 / out.h);
+      f1("uDt", this.dt);
+      let u = 4;
+      for (const n in inputs) {
+        tex(u++, n, inputs[n].tex);
+        plain();
+      }
+      if (more) more();
+      into(out);
+    }
+    step(b, dt) {
+      for (const k of [
+        ...Object.keys(GASES).map((k) => "gas-" + k),
+        "inf-press",
+        "inf-project",
+        "gas-motes",
+        "gas-dots",
+      ])
+        if (!use(k)) return false;
+      this.fit(b);
+      this.plan(b);
+      const T = this.t,
+        swap = (a, b) => {
+          [T[a], T[b]] = [T[b], T[a]];
+        };
+      // nothing smokes, nobody blows: draw the empty air once, then rest
+      if (
+        b.P.heat > 0.01 ||
+        b.vit.flares.length ||
+        b.vit.ptr.power > 0 ||
+        b.still
+      )
+        this.rest = 0;
+      else if ((this.rest = (this.rest || 0) + dt) > this.life * 2.6 + 1) {
+        if (this.slept) return false;
+        this.slept = true;
+        for (const n of ["gas", "gas2"]) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, T[n].fbo);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+        }
+        return true;
+      }
+      this.slept = false;
+      if (this.warm) {
+        this.warm = false;
+        dt = b.still
+          ? this.fog
+            ? 3
+            : this.life * 1.4
+          : this.fog
+            ? 0.6
+            : this.life * 0.8;
+      }
+      // steps of 12 to 35 ms, whatever the screen's refresh rate, so the gas looks the same everywhere
+      this.owed = (this.owed || 0) + dt;
+      const due = this.owed >= 0.0115 ? this.owed : 0;
+      if (due) this.owed = 0;
+      const n = clamp(Math.ceil(due / 0.035), 0, due > 0.5 ? 150 : 3),
+        d = (this.dt = n ? Math.min(due / n, 0.035) : 0);
+      // the lamp drifts by itself and follows the pointer, and the pointer drags the air along
+      const v = b.vit.ptr,
+        held =
+          b.mask &&
+          b.mask.items.some((i) => i.el.matches(".phlo-held, :active")),
+        on = v.power > 0.08,
+        z = b.t * 0.13,
+        deep =
+          b.from === 0
+            ? b.P.fill * 0.7
+            : b.from === 1
+              ? 1 - b.P.fill * 0.7
+              : 0.5,
+        home = this.fog
+          ? [
+              b.W * (0.5 + 0.34 * Math.sin(z)),
+              b.H * (deep + 0.13 * Math.sin(z * 0.71 + 1)),
+            ]
+          : [
+              b.W * (0.3 + 0.18 * Math.sin(z)),
+              b.H * (0.92 + 0.08 * Math.cos(z * 1.3)),
+            ];
+      const l = this.lamp || (this.lamp = [...home, 0, 1]),
+        to = held ? [l[0], l[1]] : on ? [v.x, v.y] : home,
+        k = 1 - Math.exp(-Math.min(dt, 0.1) * (on ? 5 : 0.8));
+      l[0] = lerp(l[0], to[0], k);
+      l[1] = lerp(l[1], to[1], k);
+      l[2] = clamp(Math.hypot(b.W, b.H) * 0.36, 60, 620);
+      const go =
+          on && this.was && dt
+            ? [(v.x - this.was[0]) / dt, (v.y - this.was[1]) / dt].map((x) =>
+                clamp(x, -900, 900),
+              )
+            : [0, 0],
+        q = 1 - Math.exp(-Math.min(dt, 0.1) * 14);
+      this.air = this.air.map((a, i) => lerp(a, go[i], q));
+      this.was = on ? [v.x, v.y] : null;
+      const box = new Float32Array(24),
+        by = new Float32Array(12),
+        hard = b.layer === "both" ? 0 : 1;
+      if (b.mask)
+        b.mask.items
+          .filter(
+            (i) =>
+              i.role === "solid" || i.role === "etch" || i.role === "float",
+          )
+          .slice(0, 6)
+          .forEach((it, i) => {
+            const [x, y, w, h] = it.at,
+              m = 3;
+            box.set([x - m, b.H - y - h - m, x + w + m, b.H - y + m], i * 4);
+            by.set([it.dx / (n || 1), -it.dy / (n || 1)], i * 2);
+          });
+      const air = this.fog ? 0 : ((this.U * 0.4) / 6.3) ** 2,
+        shut =
+          b.from === 0 || (!this.fog && b.from > 3)
+            ? [0, 0, 1, 0]
+            : b.from === 1
+              ? [0, 0, 0, 1]
+              : b.from === 2
+                ? [1, 0, 0, 0]
+                : b.from === 3
+                  ? [0, 1, 0, 0]
+                  : [0, 0, 0, 0],
+        SPAN = this.fog ? 4.2 : 2.6;
+      if (!this.fog && b.from !== 7) {
+        const r = b.bleed;
+        if (b.from < 2 || b.from > 3) {
+          if (!r[3]) shut[0] = 1;
+          if (!r[1]) shut[1] = 1;
+        } else {
+          if (!r[2]) shut[2] = 1;
+          if (!r[0]) shut[3] = 1;
+        }
+      } // without room beside it, smoke stays between the walls
+      for (let i = 0; i < n; i++) {
+        const t = b.t - d * (n - 1 - i),
+          was = this.phase || 0;
+        this.phase = (was + d / SPAN) % 1000;
+        this.pass(
+          b,
+          "gas-move",
+          t,
+          T.vel2,
+          { uVel: T.vel, uState: T.gas },
+          () => {
+            f2("uPtrV", ...this.air);
+            f1("uHard", hard);
+            gl.uniform4fv(at("uMvBox[0]"), box);
+            gl.uniform2fv(at("uMvBy[0]"), by);
+          },
+        );
+        swap("vel", "vel2");
+        this.pass(b, "gas-div", t, T.div, { uVel: T.vel }, () => {
+          f4("uShut", ...shut);
+          f1("uHf", air);
+        });
+        use("inf-press");
+        b.uniforms(t);
+        f2("uTexel", 1 / T.prs.w, 1 / T.prs.h);
+        f4("uShut", ...shut);
+        f1("uHard", hard);
+        for (let j = 0; j < this.rounds; j++) {
+          tex(4, "uPrs", T.prs.tex);
+          tex(5, "uDiv", T.div.tex);
+          into(T.prs2);
+          swap("prs", "prs2");
+        }
+        this.pass(
+          b,
+          "inf-project",
+          t,
+          T.vel2,
+          { uPrs: T.prs, uVel: T.vel },
+          () => {
+            f4("uShut", ...shut);
+            f1("uHard", hard);
+            f1("uHf", air);
+          },
+        );
+        swap("vel", "vel2");
+        this.pass(
+          b,
+          "gas-flow",
+          t,
+          T.flow2,
+          { uVel: T.vel, uPrev: T.flow },
+          () =>
+            f2(
+              "uReset",
+              Math.floor(this.phase) === Math.floor(was) ? 1 : 0,
+              Math.floor(this.phase + 0.5) === Math.floor(was + 0.5) ? 1 : 0,
+            ),
+        );
+        swap("flow", "flow2");
+        this.pass(
+          b,
+          "gas-step",
+          t,
+          T.gas2,
+          { uVel: T.vel, uPrev: T.gas },
+          () => {
+            f1("uFirst", this.first ? 1 : 0);
+            f1("uLife", this.life);
+          },
+        );
+        swap("gas", "gas2");
+        this.first = false;
+      }
+      if (n || !dt) {
+        const stride = clamp(Math.hypot(b.W, b.H) * 0.75, 60, 860) / 64;
+        this.pass(b, "gas-gather", b.t, T.in, { uPrev: T.gas });
+        this.pass(b, "gas-march", b.t, T.half, { uPrev: T.in }, () =>
+          f2("uStep", stride, 0),
+        );
+        this.pass(
+          b,
+          "gas-march",
+          b.t,
+          T.light,
+          { uPrev: T.half, uVel: T.in },
+          () => f2("uStep", stride * 8, 1),
+        );
+      }
+      this.motes = clamp(Math.round(((b.W * b.H) / 130) * b.P.sparks), 0, 9216);
+      if (this.motes) {
+        this.dt = Math.min(dt, 0.1);
+        this.pass(
+          b,
+          "gas-motes",
+          b.t,
+          T.dots2,
+          { uPrev: T.dots, uVel: T.vel, uState: T.gas },
+          () => f1("uFirst", this.fresh ? 1 : 0),
+        );
+        swap("dots", "dots2");
+        this.fresh = false;
+      }
+      return true;
+    }
+    bind(b) {
+      const T = this.t;
+      this.inputs(b);
+      tex(4, "uState", T.gas.tex);
+      tex(5, "uFlow", T.flow.tex);
+      tex(6, "uLight", T.light.tex);
+    }
+    over(b, x, y, layer) {
+      // the particles go on top of the finished picture
+      if (!this.motes || layer === 1 || !use("gas-dots")) return;
+      const T = this.t,
+        l = this.lamp,
+        r = ramp(b.palText),
+        i = 243 * 4;
+      f2("uSize", b.W, b.H);
+      f4("uLamp", l[0], l[1], l[2], l[3]);
+      f4("uBox", b.bleed[3], b.bleed[2], b.w, b.h);
+      f1("uPx", b.W / b.pw);
+      f1("uT", b.t);
+      f1("uCalm", b.P.calm);
+      i1("uCols", this.cols);
+      f3("uTint", r[i] / 255, r[i + 1] / 255, r[i + 2] / 255);
+      tex(4, "uPrev", T.dots.tex);
+      tex(5, "uState", T.gas.tex);
+      tex(6, "uLight", T.light.tex);
+      const m = b.mask && b.mask.soft;
+      tex(2, "uSoft", m ? b.mask.soft.tex : gpu.none);
+      f1("uHasMask", m ? 1 : 0);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(x, y, b.pw, b.ph);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(x, y, b.pw, b.ph);
+      gl.drawArrays(gl.POINTS, 0, this.motes);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+    }
+    free() {
+      for (const k in this.t) {
+        drop(this.t[k]);
+        delete this.t[k];
+      }
+    }
+  }
+  SIMS.gas = GasSim;
+
   /* ───────────────────────── 7  Masks ───────────────────────── */
   // Children of a burning element can take part. The kit reads their shape from the DOM:
   //   .phlo-fuel   burns (red channel)        .phlo-break  stays calm behind it (green)
-  //   .phlo-solid  fire or water flows around it   .phlo-etch   pressed into the surface, or lying under it
-  //   .phlo-float  drifts on water
+  //   .phlo-solid  fire, water or gas flows around it, and it throws a shadow in smoke and fog
+  //   .phlo-etch   pressed into the surface, or lying under it        .phlo-float  drifts on water
 
   const ROLES = {
     fuel: "#f00",
@@ -2063,9 +2728,15 @@ void main(){
       const fine = this.items.some(
         (i) => i.role === "etch" || i.role === "fuel" || i.role === "solid",
       ); // only drawn shapes need sharp edges
-      const k = fine
-          ? Math.min(window.devicePixelRatio || 1, 2, 2048 / Math.max(b.W, b.H))
-          : Math.min(0.5, 1024 / Math.max(b.W, b.H)),
+      const k = !fine
+          ? Math.min(0.5, 1024 / Math.max(b.W, b.H))
+          : b.def.gas
+            ? Math.min(1, 1024 / Math.max(b.W, b.H))
+            : Math.min(
+                window.devicePixelRatio || 1,
+                2,
+                2048 / Math.max(b.W, b.H),
+              ),
         cv = this.cv,
         cx = this.cx;
       const w = Math.max(1, Math.round(b.W * k)),
@@ -2083,7 +2754,11 @@ void main(){
       let big = 0;
       for (const it of this.items) {
         cx.fillStyle =
-          it.role === "solid" && b.name === "water" ? "#f00" : ROLES[it.role];
+          it.role === "solid" && b.name === "water"
+            ? "#f00"
+            : it.role === "float" && b.def.gas
+              ? "#00f"
+              : ROLES[it.role];
         const [x, y, iw, ih] = it.at;
         if (it.glyphs)
           for (const g of it.glyphs) {
@@ -2357,24 +3032,56 @@ void main(){
       sized.observe(host);
     }
 
-    light() {
-      // called the first time there is something to show
-      const c = (this.canvas = document.createElement("canvas"));
+    leaf() {
+      const c = document.createElement("canvas");
       c.setAttribute("aria-hidden", "true");
       c.className = "phlo-canvas";
       c.style.cssText =
-        "position:absolute;margin:0;padding:0;border:0;max-width:none;max-height:none;min-width:0;min-height:0;display:block;pointer-events:none;opacity:0;transition:opacity .45s;" +
-        (this.void ? "" : "z-index:-1;");
-      this.ctx = c.getContext("2d");
-      if (this.void) {
-        this.host.before(c);
-        this.back();
-      } else this.host.append(c);
+        "position:absolute;margin:0;padding:0;border:0;max-width:none;max-height:none;min-width:0;min-height:0;display:block;pointer-events:none;opacity:0;transition:opacity .45s;";
+      return c;
+    }
+    light() {
+      // called the first time there is something to show
+      this.canvas = this.leaf();
+      this.ctx = this.canvas.getContext("2d");
+      this.top = null;
+      this.layer = "";
       this.vit = new Vitals(this.P.seed || this.id);
       this.mask = null;
       this.sim = null;
       this.simName = null;
       this.drawn = "";
+    }
+
+    seat() {
+      // behind the content, in front of it, or part on either side
+      const h = this.host,
+        c = this.canvas,
+        front = this.layer === "front",
+        over = "2147483647";
+      if (this.void) {
+        if (front) {
+          this.unback();
+          h.after(c);
+        } else {
+          h.before(c);
+          this.back();
+        }
+      } else {
+        h.append(c);
+        c.style.zIndex = front ? over : "-1";
+      }
+      c.classList.toggle("phlo-front", front);
+      if (this.top) this.top.remove();
+      this.top = null;
+      if (this.layer === "both") {
+        this.top = this.leaf();
+        this.topCtx = this.top.getContext("2d");
+        this.top.style.zIndex = over;
+        this.top.style.opacity = c.style.opacity;
+        h.append(this.top);
+      }
+      this.placed = this.drawn = "";
     }
 
     back() {
@@ -2423,8 +3130,17 @@ void main(){
       }
       if (!this.canvas) this.light();
       const def = (this.def = EFFECTS[name]);
+      let layer = get("-layer");
+      if (!/^(front|back|both)$/.test(layer))
+        layer = def.gas && PICTURE.test(this.host.tagName) ? "front" : "back";
+      if (layer === "both" && (!def.gas || this.void))
+        layer = def.gas ? "front" : "back";
+      if (layer !== this.layer) {
+        this.layer = layer;
+        this.seat();
+      }
       if (name !== this.name) {
-        if (this.void) this.back();
+        if (this.void && layer !== "front") this.back();
         this.placed = "";
         this.tag(name);
         if (this.mask) this.mask.sig = "";
@@ -2497,8 +3213,7 @@ void main(){
     }
 
     place() {
-      const s = this.canvas.style,
-        h = this.host,
+      const h = this.host,
         [t, r, b, l] = this.bleed,
         P = this.P;
       const bw = h.offsetWidth - h.clientWidth,
@@ -2517,27 +3232,31 @@ void main(){
       ].join();
       if (key === this.placed) return;
       this.placed = key;
-      if (this.void) {
-        s.left = h.offsetLeft - l + "px";
-        s.top = h.offsetTop - t + "px";
-        s.width = this.W + "px";
-        s.height = this.H + "px";
-        if (this.under)
-          Object.assign(this.under.style, {
-            left: h.offsetLeft + "px",
-            top: h.offsetTop + "px",
-            width: this.w + "px",
-            height: this.h + "px",
-          });
-      } else {
-        s.left = -(h.clientLeft + l) + "px";
-        s.top = -(h.clientTop + t) + "px";
-        s.width = `calc(100% + ${bw + l + r}px)`;
-        s.height = `calc(100% + ${bh + t + b}px)`;
+      for (const { style: s } of this.top
+        ? [this.canvas, this.top]
+        : [this.canvas]) {
+        if (this.void) {
+          s.left = h.offsetLeft - l + "px";
+          s.top = h.offsetTop - t + "px";
+          s.width = this.W + "px";
+          s.height = this.H + "px";
+          if (this.under)
+            Object.assign(this.under.style, {
+              left: h.offsetLeft + "px",
+              top: h.offsetTop + "px",
+              width: this.w + "px",
+              height: this.h + "px",
+            });
+        } else {
+          s.left = -(h.clientLeft + l) + "px";
+          s.top = -(h.clientTop + t) + "px";
+          s.width = `calc(100% + ${bw + l + r}px)`;
+          s.height = `calc(100% + ${bh + t + b}px)`;
+        }
+        s.borderRadius =
+          t + r + b + l ? "0" : this.void ? this.cs.borderRadius : "inherit";
+        s.imageRendering = P.pixel > 1 ? "pixelated" : "auto";
       }
-      s.borderRadius =
-        t + r + b + l ? "0" : this.void ? this.cs.borderRadius : "inherit";
-      s.imageRendering = P.pixel > 1 ? "pixelated" : "auto";
     }
 
     size() {
@@ -2545,6 +3264,7 @@ void main(){
       const P = this.P,
         etched =
           this.mask &&
+          !this.def.gas &&
           this.mask.items.some((i) => i.role === "etch" || i.role === "solid");
       const dpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr);
       const q = lerp(1, quality, clamp((this.W * this.H) / 170000, 0.15, 1)); // small elements keep their detail: they cost little
@@ -2598,6 +3318,7 @@ void main(){
         // draw once, then only when something about the element changes
         const sig = [
           this.name,
+          this.layer,
           this.pw,
           this.ph,
           this.palText,
@@ -2610,6 +3331,10 @@ void main(){
         if (sig === this.drawn) return false;
         this.nextDrawn = sig;
       }
+      if (this.def.gas && !gpu.float) {
+        this.fallback();
+        return false;
+      } // the fluid solver needs signed numbers
       const sim = this.def.sim;
       if (sim !== this.simName) {
         if (this.sim) this.sim.free();
@@ -2620,7 +3345,7 @@ void main(){
         if (still) this.sim.warm = true;
         if (!this.sim.step(this, dt * Math.min(P.speed, 3))) return false;
       }
-      return !!use(this.name);
+      return !!use(this.def.same || this.name);
     }
 
     uniforms(t) {
@@ -2673,24 +3398,30 @@ void main(){
       f1("uHasMask", m ? 1 : 0);
     }
 
-    draw(x, y) {
-      use(this.name);
+    draw(x, y, i) {
+      // i: 1 for the canvas in front, when there are two
+      const layer = this.top ? i + 1 : 0;
+      use(this.def.same || this.name);
       this.uniforms(this.t);
+      f1("uLayer", layer);
       if (this.sim) this.sim.bind(this);
       into(null, x, y, this.pw, this.ph);
+      if (this.sim && this.sim.over) this.sim.over(this, x, y, layer);
     }
 
-    show(x, y, sheetH) {
+    show(x, y, sheetH, i) {
       // copy from the shared canvas to this element's own
-      const c = this.canvas,
+      const c = i ? this.top : this.canvas,
+        ctx = i ? this.topCtx : this.ctx,
         w = this.pw,
         h = this.ph;
       if (c.width !== w || c.height !== h) {
         c.width = w;
         c.height = h;
       }
-      this.ctx.globalCompositeOperation = "copy";
-      this.ctx.drawImage(gpu.canvas, x, sheetH - y - h, w, h, 0, 0, w, h);
+      ctx.globalCompositeOperation = "copy";
+      ctx.drawImage(gpu.canvas, x, sheetH - y - h, w, h, 0, 0, w, h);
+      if (i) c.style.opacity = "1";
       if (this.nextDrawn) {
         this.drawn = this.nextDrawn;
         this.nextDrawn = "";
@@ -2711,7 +3442,12 @@ void main(){
         f = this.from,
         fill = clamp(this.P.fill, 0, 1),
         sea = this.name === "water",
-        tide = sea && fill < 0.999;
+        tide = sea && fill < 0.999,
+        gas = this.def.gas;
+      if (gas && (this.layer === "front" || f === 7)) {
+        c.style.opacity = "0";
+        return;
+      } // never cover content that nobody could wipe clear
       const key = [this.name, this.palText, this.W, this.H, f, fill].join();
       if (key === this.drawn) return;
       this.drawn = key;
@@ -2720,8 +3456,9 @@ void main(){
       x.scale(0.5, 0.5);
       x.translate(this.bleed[3], this.bleed[0]);
       const p = ramp(this.palText),
-        col = (i) => `rgb(${p[i * 4]},${p[i * 4 + 1]},${p[i * 4 + 2]})`,
-        reach = tide ? fill : 1;
+        col = (i, a = 1) =>
+          `rgba(${p[i * 4]},${p[i * 4 + 1]},${p[i * 4 + 2]},${a})`,
+        reach = tide || (gas === 2 && f < 6) ? fill : 1;
       const g = x.createLinearGradient(
         ...(f === 1
           ? [0, 0, 0, h]
@@ -2731,33 +3468,51 @@ void main(){
               ? [w, 0, 0, 0]
               : [0, h, 0, 0]),
       );
-      const stops = tide
-        ? [
-            [0, 45],
-            [0.6, 100],
-            [0.93, 160],
-            [0.96, 222],
-            [1, 222],
-          ]
-        : sea
-          ? [
-              [0, 45],
-              [1, 160],
-            ]
-          : [
-              [0, 200],
-              [0.35, 130],
-              [0.75, 60],
-              [1, 10],
-            ];
-      for (const [at, i] of stops) g.addColorStop(at * reach, col(i));
+      const stops =
+        gas === 2
+          ? f === 6
+            ? [
+                [0, 90, 0.8],
+                [1, 150, 0.8],
+              ]
+            : [
+                [0, 80, 0.9],
+                [0.6, 120, 0.7],
+                [1, 170, 0],
+              ]
+          : gas
+            ? [
+                [0, 120, 0.8],
+                [0.4, 150, 0.4],
+                [1, 190, 0],
+              ]
+            : tide
+              ? [
+                  [0, 45],
+                  [0.6, 100],
+                  [0.93, 160],
+                  [0.96, 222],
+                  [1, 222],
+                ]
+              : sea
+                ? [
+                    [0, 45],
+                    [1, 160],
+                  ]
+                : [
+                    [0, 200],
+                    [0.35, 130],
+                    [0.75, 60],
+                    [1, 10],
+                  ];
+      for (const [at, i, a] of stops) g.addColorStop(at * reach, col(i, a));
       x.beginPath();
       if (x.roundRect)
         x.roundRect(0, 0, w, h, Math.min(this.radius, w / 2, h / 2));
       else x.rect(0, 0, w, h);
       x.clip();
       x.fillStyle = g;
-      if (!tide) x.fillRect(0, 0, w * fill, h);
+      if (!tide) x.fillRect(0, 0, gas === 2 ? w : w * fill, h);
       else if (f < 2) x.fillRect(0, f ? 0 : h * (1 - fill), w, h * fill);
       else x.fillRect(f === 3 ? w * (1 - fill) : 0, 0, w * fill, h);
       c.style.opacity = "1";
@@ -2780,6 +3535,7 @@ void main(){
       this.host.classList.remove("phlo-live");
       this.lit = false;
       if (this.canvas) this.canvas.style.opacity = "0";
+      if (this.top) this.top.style.opacity = "0";
       this.unback();
       if (this.sim) {
         this.sim.free();
@@ -2796,6 +3552,7 @@ void main(){
       if (this.sim) this.sim.free();
       if (this.mask) this.mask.free();
       if (this.canvas) this.canvas.remove();
+      if (this.top) this.top.remove();
       this.unback();
       this.host.classList.remove("phlo-on", "phlo-on-void", "phlo-live");
     }
@@ -2856,25 +3613,34 @@ void main(){
       if (gpu.failed) for (const b of live) b.fallback();
       return any;
     }
-    const todo = live.filter((b) => b.prepare(dt)).sort((a, b) => b.ph - a.ph);
+    const todo = [];
+    for (const b of live)
+      if (b.prepare(dt)) {
+        todo.push([b, 0]);
+        if (b.top) todo.push([b, 1]);
+      }
+    todo.sort((a, b) => b[0].ph - a[0].ph);
     // pack everything onto shared sheets, so each frame needs as few GPU round trips as possible
     let i = 0,
       most = 0;
     while (i < todo.length) {
-      const width = Math.min(4096, Math.max(...todo.slice(i).map((b) => b.pw)));
+      const width = Math.min(
+        4096,
+        Math.max(...todo.slice(i).map(([b]) => b.pw)),
+      );
       let x = 0,
         y = 0,
         row = 0;
       const sheet = [];
       for (; i < todo.length; i++) {
-        const b = todo[i];
+        const [b, n] = todo[i];
         if (x + b.pw > width) {
           x = 0;
           y += row;
           row = 0;
         }
         if (y + b.ph > 4096 && sheet.length) break;
-        sheet.push([b, x, y]);
+        sheet.push([b, x, y, n]);
         x += b.pw;
         row = Math.max(row, b.ph);
       }
@@ -2885,8 +3651,8 @@ void main(){
         c.width = Math.max(c.width, Math.ceil(width / 128) * 128);
         c.height = Math.max(c.height, Math.ceil(needH / 128) * 128);
       }
-      for (const [b, bx, by] of sheet) b.draw(bx, by);
-      for (const [b, bx, by] of sheet) b.show(bx, by, c.height);
+      for (const [b, bx, by, n] of sheet) b.draw(bx, by, n);
+      for (const [b, bx, by, n] of sheet) b.show(bx, by, c.height, n);
     }
     if (todo.length) {
       // give memory back once the big elements have scrolled away
@@ -3015,6 +3781,7 @@ ${Object.keys(EFFECTS)
   :where(.phlo-on) { position: relative; isolation: isolate; }
   :where(.phlo-on-void) { position: relative; background: transparent; }
   .phlo-live:is(.phlo-now-plasma, .phlo-now-water) .phlo-etch, .phlo-live.phlo-now-inferno .phlo-solid:not(.phlo-box, button, a, input) { color: transparent !important; }
+  @media (prefers-reduced-motion: reduce) { .phlo-on:is(:hover, :focus, :focus-within) > .phlo-front { opacity: 0 !important; } }
   @media (forced-colors: active) { .phlo-canvas { display: none !important; } .phlo-live .phlo-etch, .phlo-live .phlo-solid { color: CanvasText !important; } }
 }`;
   }
@@ -3158,7 +3925,7 @@ ${Object.keys(EFFECTS)
   }
 
   const Phlogiston = {
-    version: "1.1.0",
+    version: "1.2.0",
     /** Set elements alight. target: selector, element or list. options: an effect name, or { effect, palette, heat, … } */
     attach(target, options = {}) {
       const o = typeof options === "string" ? { effect: options } : options;

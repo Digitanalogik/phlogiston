@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fog hero</title>
+<script src="phlogiston.js" defer></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #000; color: #fff; font: 18px/1.5 system-ui, sans-serif; }
+
+  /* The title stands in the fog and blocks the light. The pointer is the lamp. */
+  .hero {
+    --phlo: fog;
+    --phlo-layer: both;          /* part of the fog goes in front of the title */
+    --phlo-palette: mist;        /* try sodium, neon or aurora */
+    --phlo-fill: .75;            /* how deep the fog lies */
+    min-height: 100vh; min-height: 100svh;
+    display: grid; place-content: center; justify-items: center; gap: 24px; overflow: hidden; padding: 24px;
+  }
+  .hero h1 { margin: 0; color: #000; font-size: clamp(72px, 21vw, 330px); font-weight: 900; line-height: .85; letter-spacing: -.04em; }
+  .hero p { margin: 0; max-width: 44ch; text-align: center; font-weight: 600; }
+</style>
+</head>
+<body>
+  <header class="hero">
+    <h1 class="phlo-solid">HELLO</h1>
+    <p class="phlo-break">Move the pointer behind the letters, and the light comes through.</p>
+  </header>
+</body>
+</html>
