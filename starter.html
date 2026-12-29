@@ -32,31 +32,44 @@
         text-decoration: none;
         font-weight: 600;
       }
+      #navbar a:hover {
+        text-decoration: underline;
+      }
+      #navbar a:focus-visible {
+        outline: 2px solid #f2b66d;
+        outline-offset: 4px;
+      }
       .nav-github {
         margin-left: auto;
       }
-      .demo-footer {
-        padding: 32px 24px 48px;
-        text-align: center;
-        font-size: 14px;
-      }
-      .demo-footer nav {
+      /* The common breadcrumb, just below the fire navbar it demonstrates. */
+      .crumbs {
+        position: fixed;
+        top: 88px;
+        left: 24px;
+        z-index: 2;
         display: flex;
         flex-wrap: wrap;
-        justify-content: center;
         align-items: center;
         gap: 6px 10px;
-      }
-      .demo-footer a {
-        color: inherit;
+        color: #fff;
+        font-size: 14px;
         font-weight: 700;
+        text-shadow: 0 1px 8px #000;
       }
-      .demo-footer a:hover,
-      .demo-footer a:focus-visible {
+      .crumbs a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .crumbs a:hover,
+      .crumbs a:focus-visible {
         text-decoration: underline;
       }
-      .demo-footer .crumb-current {
-        opacity: 0.7;
+      .crumb-sep {
+        opacity: 0.6;
+      }
+      .crumb-current {
+        opacity: 0.85;
       }
 
       /* 2. A hero with a slow, hypnotic plasma */
@@ -105,10 +118,22 @@
     </style>
   </head>
   <body>
-    <nav id="navbar">
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="index.html">← All effects</a>
+      <span class="crumb-sep" aria-hidden="true">/</span>
+      <span class="crumb-current" aria-current="page">Starter</span>
+      <span class="crumb-sep" aria-hidden="true">·</span>
+      <a
+        href="https://github.com/Digitanalogik/phlogiston/blob/main/starter.html"
+        target="_blank"
+        rel="noopener noreferrer"
+        >View source ↗</a
+      >
+    </nav>
+    <nav id="navbar" aria-label="Primary">
       <a class="phlo-break" href="index.html">Gallery</a
-      ><a class="phlo-break" href="#">Work</a
-      ><a class="phlo-break" href="#">Contact</a
+      ><a class="phlo-break" href="fog-hero.html">Fog</a
+      ><a class="phlo-break" href="gold-nameplate.html">Gold</a
       ><a
         class="phlo-break nav-github"
         href="https://github.com/Digitanalogik/phlogiston"
@@ -120,21 +145,7 @@
     <header class="hero"><h1 class="phlo-etch">HELLO</h1></header>
     <main>
       <p>Everything down here stays perfectly still.</p>
-      <button class="button"><span class="phlo-break">Light it</span></button>
+      <button class="button" type="button"><span class="phlo-break">Light it</span></button>
     </main>
-    <footer class="demo-footer">
-      <nav aria-label="Breadcrumb">
-        <a href="index.html">← All effects</a>
-        <span aria-hidden="true">/</span>
-        <span class="crumb-current" aria-current="page">Starter</span>
-        <span aria-hidden="true">·</span>
-        <a
-          href="https://github.com/Digitanalogik/phlogiston/blob/main/starter.html"
-          target="_blank"
-          rel="noopener noreferrer"
-          >View source ↗</a
-        >
-      </nav>
-    </footer>
   </body>
 </html>
