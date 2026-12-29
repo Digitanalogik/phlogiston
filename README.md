@@ -6,7 +6,7 @@ Try the [interactive gallery](./index.html) — or the [live gallery](https://de
 
 ## Quick start
 
-Load the script once. A deferred script tag is enough; there is no build step.
+Load the script once. A deferred script tag is enough; there is no build step. Live effects need WebGL 2 — without it, elements fall back to a still gradient in the same colours (see [Performance and fallback](#performance-and-fallback)).
 
 ```html
 <script src="./phlogiston.js" defer></script>
@@ -54,6 +54,24 @@ By default, the effect is drawn behind the element's content and inside its box 
 
 Every effect can use a custom palette. The examples below show how to choose where an effect is fed and how to keep important content readable.
 
+Defaults when `--phlo-palette` or `--phlo-from` is not set (the last column is the effect's internal render density, not a CSS property):
+
+| Effect    | Default palette | Default feed | Internal density |
+| --------- | --------------- | ------------ | ---------------- |
+| `fire`    | `wood`          | `bottom`     | 1                |
+| `inferno` | `wood`          | `bottom`     | 1                |
+| `smoke`   | `ash`           | `bottom`     | 0.8              |
+| `fog`     | `mist`          | `bottom`     | 0.7              |
+| `plasma`  | `titanium`      | `all`        | 0.8              |
+| `water`   | `sea`           | `all`        | 1                |
+| `lava`    | `radon`         | `all`        | 1                |
+| `magma`   | `coal`          | `all`        | 0.85             |
+| `arc`     | `argon`         | `edges`      | 1.35             |
+| `aurora`  | `aurora`        | `all`        | 0.7              |
+| `corona`  | `solar`         | `edges`      | 1                |
+| `gold`    | `gold`          | `all`        | 1                |
+| `none`    | —               | —            | —                |
+
 ## Ways to attach it
 
 | Way                                               | Example                                                  |
@@ -89,13 +107,13 @@ Set these custom properties on the element that should contain the effect. Numer
 | `--phlo-resolution` | `1` (0.1–3)             | Render density multiplier                                                                                                   |
 | `--phlo-seed`       | `0` (-1000000–1000000)  | A repeatable variation                                                                                                      |
 | `--phlo-bleed`      | `0`                     | Room outside the element, using one to four CSS lengths in the usual top/right/bottom/left shorthand, such as `40px 12px 0` |
-| `--phlo-finish`     | Gold-dependent          | Gold surface: `satin`, `mirror`, `brushed`, `spun`, `hammered`, or `leaf`                                                   |
+| `--phlo-finish`     | `satin`                 | Gold surface: `satin`, `mirror`, `brushed`, `spun`, `hammered`, or `leaf`                                                   |
 | `--phlo-depth`      | `1` (-3–3)              | How far gold relief stands out; negative values sink in                                                                     |
 | `--phlo-bevel`      | `0` (0–120)             | Gold slope width in pixels, expressed as a unitless number; `0` chooses a width from the element size                       |
 
 ### Animating numeric properties
 
-When the browser supports `CSS.registerProperty`, Phlogiston registers the numeric properties as typed `<number>` properties. In supporting browsers they can be transitioned and used in `calc()`; hover rules and other style changes still work normally. Custom properties are element-local, so use a class, `:hover`, or an appropriate media query rather than trying to read them inside `@media`.
+When the browser supports `CSS.registerProperty`, Phlogiston registers the numeric properties as typed `<number>` properties. In supporting browsers they can be transitioned and used in `calc()`; hover rules and other style changes still work normally. The registered properties are not inherited, so set them on the element itself (or a class it carries) rather than expecting them to cascade from an ancestor.
 
 ```css
 .button {
@@ -241,7 +259,7 @@ Avoid making noninteractive content a tab stop just to dismiss a decorative effe
 
 With `--phlo-layer: both`, one part of the gas is drawn behind the content and the rest in front of it. On `<img>` and `<video>`, smoke and fog are drawn in front from the start.
 
-For a puff on demand, keep the heat at zero and call `flare`. Up to four can burst at once, and a resting element costs next to nothing:
+For a puff on demand, keep the heat at zero and call `flare`; several bursts can be triggered in succession, and a resting element costs next to nothing:
 
 ```css
 li {
