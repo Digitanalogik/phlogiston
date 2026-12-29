@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Phlogiston starter</title>
+    <script src="phlogiston.js" defer></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          18px/1.5 system-ui,
+          sans-serif;
+      }
+
+      /* 1. A navbar with fire on its background, and nowhere else */
+      #navbar {
+        --phlo: fire;
+        background: #000;
+        color: #fff;
+        height: 64px;
+        display: flex;
+        align-items: center;
+        gap: 28px;
+        padding: 0 24px;
+      }
+      #navbar a {
+        color: inherit;
+        text-decoration: none;
+        font-weight: 600;
+      }
+
+      /* 2. A hero with a slow, hypnotic plasma */
+      .hero {
+        --phlo: plasma;
+        --phlo-palette: titanium;
+        background: #000;
+        color: #fff;
+        min-height: 60vh;
+        display: grid;
+        place-items: center;
+      }
+      .hero h1 {
+        font-size: clamp(56px, 14vw, 190px);
+        font-weight: 900;
+        line-height: 1;
+        margin: 0;
+      }
+
+      /* 3. A glass button that heats up on hover */
+      .button {
+        --phlo: fire;
+        --phlo-glass: 1;
+        --phlo-heat: 0.5;
+        transition: --phlo-heat 0.4s;
+        border: 0;
+        border-radius: 99px;
+        background: #000;
+        color: #fff;
+        font:
+          700 18px system-ui,
+          sans-serif;
+        padding: 18px 34px;
+        cursor: pointer;
+      }
+      .button:hover,
+      .button:focus-visible {
+        --phlo-heat: 1.4;
+      }
+
+      main {
+        padding: 48px 24px;
+        max-width: 60ch;
+        margin: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <nav id="navbar">
+      <a class="phlo-break" href="#">Home</a
+      ><a class="phlo-break" href="#">Work</a
+      ><a class="phlo-break" href="#">Contact</a>
+    </nav>
+    <header class="hero"><h1 class="phlo-etch">HELLO</h1></header>
+    <main>
+      <p>Everything down here stays perfectly still.</p>
+      <button class="button"><span class="phlo-break">Light it</span></button>
+    </main>
+  </body>
+</html>
